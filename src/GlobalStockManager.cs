@@ -456,6 +456,7 @@ namespace GK2.GlobalStockManager
         private static readonly Color UiAmber = new Color(1f,0.67f,0.36f,1f);
         private static readonly Color UiSelected = new Color(0.16f,0.24f,0.25f,1f);
         private const int ListRows = 7;
+        private static readonly int[] PanelPresets={50,100,300,500,1000,0};
 
         private void Update()
         {
@@ -588,9 +589,19 @@ namespace GK2.GlobalStockManager
             });
             int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
             page=Math.Max(0,Math.Min(page,pages-1));
-            if(selectedProduct==null || !panelItems.Contains(selectedProduct)) {
+            int selectedIndex=selectedProduct==null?-1:panelItems.IndexOf(selectedProduct);
+            if(selectedIndex<page*ListRows || selectedIndex>=(page+1)*ListRows) {
                 selectedProduct=panelItems.Count==0?null:panelItems[page*ListRows];
             }
+        }
+        private void SelectPanelPage(int requested)
+        {
+            int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
+            int next=Math.Max(0,Math.Min(requested,pages-1));
+            if(next==page) return;
+            page=next;
+            selectedProduct=panelItems.Count==0?null:panelItems[page*ListRows];
+            GUI.FocusControl("");
         }
         private string EffectiveLimitKey(string key)
         {
@@ -606,6 +617,10 @@ namespace GK2.GlobalStockManager
             string effective=EffectiveLimitKey(key);
             if(effective==null) return "Bez limitu";
             if(!IsMeasured(effective)) return "Oczekiwanie na dane";
+            string group=GroupKey(key);
+            bool groupLimited=group!=null && !String.Equals(group,key,StringComparison.Ordinal) && Limits.ContainsKey(group);
+            if(groupLimited && !IsMeasured(group)) return "Oczekiwanie na dane";
+            if(groupLimited && Amount(group)>=Limits[group]) {color=UiAmber; return "STOP (grupa)";}
             bool stopped=Amount(effective)>=Limits[effective];
             color=stopped?UiAmber:UiGreen;
             return stopped?"Limit osiągnięty":"Poniżej limitu";
@@ -627,7 +642,7 @@ namespace GK2.GlobalStockManager
                 if(stockValid && ready && enabled.Value)
                     foreach(var e in Limits) if(IsMeasured(e.Key)&&Amount(e.Key)>=e.Value) reached++;
                 Metric(22,"USTAWIONE LIMITY",Limits.Count.ToString(),UiGold);
-                Metric(352,"OSIĄGNIĘTY LIMIT",stockValid&&ready?reached.ToString():"—",UiAmber);
+                Metric(352,"OSIĄGNIĘTE LIMITY",stockValid&&ready&&enabled.Value?reached.ToString():"—",UiAmber);
                 Metric(682,"SKRZYNIE W CACHE",stockValid?chestStock.Count.ToString():"—",UiText);
                 if(!ready||!stockValid) {
                     Frame(22,154,980,460,UiSurface);
@@ -642,7 +657,9 @@ namespace GK2.GlobalStockManager
                 Text(34,164,376,25,"Produkty",panelHeading,UiText);
                 string newSearch=Field(34,195,320,34,search,"gsm_search",100);
                 if(newSearch!=search) {search=newSearch;ResetPanelFilter();}
-                if(Button(360,195,50,34,"Wyczyść")) {search="";ResetPanelFilter();}
+                if(search.Length==0 && GUI.GetNameOfFocusedControl()!="gsm_search")
+                    Text(46,195,296,34,"Szukaj nazwy lub ID...",panelText,UiMuted);
+                if(Button(360,195,50,34,"X")) {search="";ResetPanelFilter();}
                 if(Button(34,236,184,30,"Wszystkie",false,!onlyLimits)&&onlyLimits) {onlyLimits=false;ResetPanelFilter();}
                 if(Button(226,236,184,30,"Z limitem",false,onlyLimits)&&!onlyLimits) {onlyLimits=true;ResetPanelFilter();}
                 if(Button(34,271,184,25,(showVariants?"[x] ":"[ ] ")+"Osobne jakości")) {
@@ -653,14 +670,18 @@ namespace GK2.GlobalStockManager
                 }
                 EnsurePanelItems();
                 int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
+                if(Event.current.type==EventType.ScrollWheel && PanelRect(34,300,376,280).Contains(Event.current.mousePosition)) {
+                    if(Event.current.delta.y!=0) SelectPanelPage(page+(Event.current.delta.y>0?1:-1));
+                    Event.current.Use();
+                }
                 for(int i=0;i<ListRows;i++) {
                     int index=page*ListRows+i;
                     if(index>=panelItems.Count) break;
                     DrawProductButton(panelItems[index],300+i*40);
                 }
                 if(panelItems.Count==0) Text(42,320,360,52,"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
-                if(Button(34,590,44,30,"<")&&page>0) page--;
-                if(Button(366,590,44,30,">")&&page+1<pages) page++;
+                if(Button(34,590,44,30,"<")&&page>0) SelectPanelPage(page-1);
+                if(Button(366,590,44,30,">")&&page+1<pages) SelectPanelPage(page+1);
                 Text(90,590,262,30,(page+1)+" / "+pages+"  •  "+panelItems.Count+" pozycji",panelText,UiMuted);
                 DrawProductDetails();
                 Text(23,639,755,18,"Cache skrzyń  •  Liczone ID: "+trackedItems.Count+"  •  Bez transportu i ekwipunku",panelSmall,UiMuted);
@@ -721,7 +742,7 @@ namespace GK2.GlobalStockManager
             else if(own) note="Pozostało miejsca do limitu: "+Math.Max(0L,(long)cap-count)+" szt.";
             else note="Bez ustawionego limitu produkt nie jest osobno monitorowany.";
             if(own && GroupKey(key)!=null && !String.Equals(GroupKey(key),key,StringComparison.Ordinal) && Limits.ContainsKey(GroupKey(key)))
-                note="Obowiązuje również limit grupy jakości: "+Limits[GroupKey(key)]+".";
+                note="Obowiązuje również limit grupy jakości: "+(IsMeasured(GroupKey(key))?Amount(GroupKey(key)).ToString():"—")+" / "+Limits[GroupKey(key)]+".";
             Text(450,366,534,32,note,panelWrap,UiMuted);
             Text(450,401,534,24,"Maksymalny zapas",panelHeading,UiText);
             string draft;
@@ -734,9 +755,8 @@ namespace GK2.GlobalStockManager
                 else info="Wpisz liczbę całkowitą od 0 do 2147483647 (lub -1).";
             }
             Text(450,479,534,22,"Szybkie wartości  •  następnie kliknij Zapisz limit",panelSmall,UiMuted);
-            int[] presets={50,100,300,500,1000,0};
-            for(int i=0;i<presets.Length;i++) {
-                int n=presets[i];
+            for(int i=0;i<PanelPresets.Length;i++) {
+                int n=PanelPresets[i];
                 if(Button(450+(i%3)*182,504+(i/3)*36,170,31,n==0?"STOP (0)":n.ToString())) {
                     drafts[key]=n.ToString();
                 }
