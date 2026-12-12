@@ -1,6 +1,6 @@
 # Global Stock Manager F6 — GK2
 
-**0.1.3 alpha – dwupanelowy interfejs F6 na zoptymalizowanym silniku 0.1.1.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
+**0.1.4 alpha – rzeczywisty zapas w F6 i regulowany rozmiar okna.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
 
 ## Co się zmieniło
 
@@ -15,7 +15,7 @@ Ustaw np. 50 dla marchewki (carrot). Limit oznacza maksymalny zapas **w skrzynia
 
 ## Aktualizacja i instalacja
 
-Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wcześniejszą wersję, przenieś folder BepInEx/plugins/GK2.GlobalStockManager poza BepInEx (np. do mody/_kopie_pluginow/GK2.GlobalStockManager-kopia), a następnie zainstaluj 0.1.3 z aktualnego menedżera. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
+Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wcześniejszą wersję, przenieś folder BepInEx/plugins/GK2.GlobalStockManager poza BepInEx (np. do mody/_kopie_pluginow/GK2.GlobalStockManager-kopia), a następnie zainstaluj 0.1.4 z aktualnego menedżera. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
 
 Można też rozpakować repozytorium do folderu mody i uruchomić Zbuduj-i-zainstaluj.cmd. Lokalna kompilacja, bez pobierania zależności i bez podmiany DLL gry. Wymaga BepInEx 5/HarmonyX. SHA-256 gry: 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4 (1.013.6, GK2 Fixes).
 
@@ -26,3 +26,10 @@ Sygnatury nowych API potwierdzone w dostarczonym Assembly-CSharp.dll. Kod nie zo
 ## Interfejs F6 (0.1.3)
 
 Po lewej wyszukiwarka, filtry i lista produktów (ustawione limity na początku); po prawej szczegóły wybranej pozycji: zapas w skrzyniach, limit, pasek zapełnienia oraz edycja. Szybkie wartości 50, 100, 300, 500, 1000 i STOP (0) wpisują liczbę do pola; zatwierdź przyciskiem Zapisz limit. Usuń limit tej pozycji usuwa tylko jej własny limit; wspólny limit jakości może nadal obowiązywać. Filtr Tylko w zapasie korzysta wyłącznie z istniejących liczników. Lista jest buforowana i przeliczana po zmianie filtrów (przy filtrze zapasu okresowo co sekundę). Panel skaluje się do rozmiaru ekranu. Nie dodano skanowania świata ani żadnych nowych hooków gry. Kod produkcji i cache 0.1.1 pozostał niezmieniony. Zastosowano numer 0.1.3, aby odróżnić wydanie od wcześniejszej nieoficjalnej paczki 0.1.2 opartej na 0.1.0. Nie instaluj tamtej paczki. Nowy panel wymaga kompilacji i testu Unity na Windows.
+
+## F6 0.1.4 – wszystkie posiadane produkty i rozmiar okna
+
+- **Wszystkie** pokazuje tylko dodatni zapas w indeksowanych skrzyniach, również bez limitu. Grupy jakości można rozwinąć przełącznikiem Osobne jakości. **Z limitem** pokazuje zapisane limity, także przy zerowym zapasie. **Katalog** pozwala ustawić limit dla jeszcze nieposiadanej rzeczy.
+- Podczas otwartego F6 oddzielny tymczasowy licznik UI sumuje wszystkie bezpośrednie stosy w skrzyniach, co 3 sekundy lub po Odśwież. Nie liczy zawartości zagnieżdżonych toreb, ładunku zombie, ekwipunku gracza ani przedmiotów na ziemi. Po zamknięciu F6 licznik jest zwalniany; mechanizm produkcji dalej liczy tylko limitowane ID. Indeks skrzyń jest wspólny, nie dodano pełnego skanowania świata ani hooków gry. Rozpoznawanie skrzyń według typu Chest pozostaje bez zmian (brak osobnej flagi własności).
+- Przeciągnij prawy dolny róg, użyj − / + albo Reset. Rozmiar okna i czcionek zmienia się proporcjonalnie, w granicach ekranu. Preferowany rozmiar jest zapisany jako Panel.WindowScale w istniejącej konfiguracji BepInEx. Nie trzeba zmieniać ustawień ręcznie.
+- Aktualizacja starszej wersji przez aktualnego GK2 Mod Managera archiwizuje stary DLL poza BepInEx i pozostawia konfigurację. Kod kontroli produkcji i hooki 0.1.3 pozostają bez zmian, z wyjątkiem zachowania indeksu skrzyń podczas otwartego panelu bez aktywnych limitów. Kompilacja C# i test wyglądu/FPS w grze są nadal wymagane.

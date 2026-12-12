@@ -25,3 +25,12 @@
 4. Zapisz limit 50, STOP (0), następnie usuń limit. Włącz i wyłącz limity globalne. Sprawdź zapis po ponownym uruchomieniu.
 5. Zweryfikuj, że limit grupy jakości nadal działa i że produkty bez monitorowanego zapasu mają znak — zamiast fałszywego zera.
 6. Porównaj FPS przy zamkniętym i otwartym F6. Nie przeprowadzono kompilacji ani testu renderowania Unity; zachowano funkcje kontroli produkcji i cache 0.1.1.
+
+## 0.1.4 – testy do wykonania w grze
+
+1. Usuń limity, włóż do dwóch skrzyń po 20 i 30 marchewek, otwórz F6. Wszystkie: marchewka 50, także bez limitu. Przedmioty z ekwipunku gracza/zombie nie zmieniają zapasu.
+2. Dodaj nowy typ produktu, wyjmij cały stos innego. Lista odświeża się po maksymalnie 3 s od odczytu indeksu (nowa skrzynia: indeks co 5 s plus do 3 s snapshotu); przycisk Odśwież wymusza oba odczyty.
+3. Ustaw limit na produkt z katalogu, którego jeszcze nie masz. Ma być widoczny w Z limitem z ilością 0, a nie w Wszystkie. Przełącz grupy jakości, wyszukiwarkę, strony i filtr zapasu.
+4. Zmień rozmiar okna uchwytem, +/− oraz Reset, przy 1280x720 i 1920x1080. Zamknij i ponownie uruchom grę: rozmiar zachowany, kontrolki dostępne, okno mieści się na ekranie. Sprawdź F6 podczas przeciągania.
+5. Porównaj FPS przy otwartym i zamkniętym F6. Po zamknięciu nie powinien działać pełny licznik UI. Sprawdź limit carrot=50, zużycie i wznowienie produkcji.
+6. Aktualizacja 0.1.3 -> 0.1.4 z menedżera, konfiguracja i limity zachowane. Weryfikacja statyczna kodu; bez kompilacji Unity i pomiaru FPS w środowisku roboczym.

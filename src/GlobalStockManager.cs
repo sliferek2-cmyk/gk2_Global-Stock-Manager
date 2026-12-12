@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace GK2.GlobalStockManager
 {
-    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.3")]
+    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.4")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static Plugin Me;
@@ -30,6 +30,7 @@ namespace GK2.GlobalStockManager
         private Harmony harmony;
         private ConfigEntry<bool> enabled;
         private ConfigEntry<KeyCode> hotkey;
+        private ConfigEntry<float> windowScale;
         private string configFile;
         private string info = "";
         private string search = "";
@@ -57,6 +58,9 @@ namespace GK2.GlobalStockManager
             Me = this;
             enabled = Config.Bind("General", "Enabled", true, "Enable all production caps.");
             hotkey = Config.Bind("General", "OpenKey", KeyCode.F6, "Open/close Global Stock Manager.");
+            windowScale = Config.Bind("Panel", "WindowScale", 1.15f, "Preferred F6 window scale; fit to screen automatically.");
+            preferredScale=windowScale.Value;
+            if(Single.IsNaN(preferredScale)||Single.IsInfinity(preferredScale)||preferredScale<=0f) preferredScale=1.15f;
             configFile = Path.Combine(Paths.ConfigPath, "pl.gk2.globalstockmanager.limits.tsv");
             LoadLimits();
             harmony = new Harmony("pl.gk2.globalstockmanager");
@@ -79,7 +83,7 @@ namespace GK2.GlobalStockManager
                 foreach (string check in checks) { int i=check.IndexOf('.'); if (R.Member(R.Type(check.Substring(0,i)),check.Substring(i+1))==null) throw new MissingMemberException(check); }
                 foreach (var t in targets) t.Apply(harmony);
                 ready = true;
-                Logger.LogInfo("Global Stock Manager 0.1.3: chest-index cache enabled; 8 hook points. F6 opens the panel.");
+                Logger.LogInfo("Global Stock Manager 0.1.4: chest-index cache enabled; 8 hook points. F6 opens the panel.");
             }
             catch (Exception ex)
             {
@@ -238,8 +242,15 @@ namespace GK2.GlobalStockManager
             try {
                 if(scopeDirty) ResetScope();
                 if(trackedItems.Count==0) {
-                    Stock.Clear(); chestStock.Clear(); dirtyChests.Clear();
-                    nextIndex=now+IndexInterval; nextReconcile=now+ReconcileInterval; stockValid=true; return true;
+                    Stock.Clear();
+                    // An open panel needs the chest index even without production caps.
+                    // Do not count untracked items in the production cache.
+                    if(open) {
+                        if(force || now>=nextIndex) {
+                            RefreshChestIndex(world); nextIndex=now+IndexInterval;
+                        }
+                    } else { chestStock.Clear(); nextIndex=now+IndexInterval; }
+                    dirtyChests.Clear(); nextReconcile=now+ReconcileInterval; stockValid=true; return true;
                 }
                 if(force || now>=nextIndex) {
                     RefreshChestIndex(world); nextIndex=now+IndexInterval;
@@ -436,7 +447,68 @@ namespace GK2.GlobalStockManager
                 return R.Bool(R.Get(R.Get(current,name),"wasPressedThisFrame"));
             } catch { return false; }
         }
-        // Two-pane F6 UI; production/cache paths above are unchanged.
+        // Separate, temporary stock snapshot for the open panel only.
+        // Never feed untracked quantities into the production guard or scan on its behalf.
+        private Dictionary<string,long> panelStock=new Dictionary<string,long>(StringComparer.Ordinal);
+        private object panelStockWorld;
+        private bool panelStockValid;
+        private float nextPanelStock;
+        private const float PanelStockInterval=3f;
+        private bool showCatalog;
+        private float preferredScale=1.15f, resizeStartScale;
+        private Vector2 resizeStartMouse;
+        private int resizeControl;
+        private void ClearPanelStock()
+        {
+            if(panelStockValid || panelStock.Count>0) panelDirty=true;
+            panelStock.Clear(); panelStockValid=false; panelStockWorld=null; nextPanelStock=0f;
+        }
+        private bool PanelStockReady { get { return open && stockValid && panelStockValid && ReferenceEquals(panelStockWorld,scannedWorld); } }
+        private bool PanelMeasured(string key) { return PanelStockReady || IsMeasured(key); }
+        private long PanelAmount(string key)
+        {
+            if(!PanelStockReady) return IsMeasured(key)?Amount(key):0;
+            List<string> members; long n;
+            if(Groups.TryGetValue(key,out members)) {
+                long total=0;
+                foreach(string id in members) if(panelStock.TryGetValue(id,out n)) total+=n;
+                return total;
+            }
+            return panelStock.TryGetValue(key,out n)?n:0;
+        }
+        private void RefreshPanelStock(bool force)
+        {
+            if(!open || !stockValid || scannedWorld==null) {ClearPanelStock();return;}
+            float now=Time.realtimeSinceStartup;
+            if(!force && PanelStockReady && now<nextPanelStock) return;
+            var next=new Dictionary<string,long>(StringComparer.Ordinal);
+            // Only indexed chest slots, not the item definition catalog or zombie cargo.
+            foreach(Inventory inv in chestStock.Keys) {
+                Item root=inv.Data;
+                if(root==null || root.Inventory==null) continue;
+                foreach(Item item in root.Inventory) {
+                    if(item==null) continue;
+                    Add(next,R.Id(item),item.Count);
+                }
+            }
+            // Re-sort the list only when membership changes; quantity text uses the current snapshot.
+            if(!PanelStockReady || next.Count!=panelStock.Count || next.Keys.Any(k=>!panelStock.ContainsKey(k))) panelDirty=true;
+            panelStock=next; panelStockWorld=scannedWorld; panelStockValid=true;
+            nextPanelStock=now+PanelStockInterval;
+        }
+        private void RefreshPanelData(bool force)
+        {
+            if(!Scan(force)) {ClearPanelStock();return;}
+            try {RefreshPanelStock(force);}
+            catch(Exception ex) {ClearPanelStock();Warn("Panel stock",ex);}
+        }
+        private void ClosePanel()
+        {
+            open=false; ClearPanelStock();
+            if(trackedItems.Count==0) ResetStock();
+        }
+
+        // Two-pane F6 UI.
         private readonly List<string> panelItems = new List<string>();
         private string selectedProduct;
         private object panelWorld, panelBalance;
@@ -462,23 +534,74 @@ namespace GK2.GlobalStockManager
         {
             try {
                 if(KeyPressed()) {
-                    open=!open;
-                    if(open) { page=0; panelDirty=true; Scan(true); }
+                    if(open) ClosePanel();
+                    else {open=true;page=0;panelDirty=true;RefreshPanelData(true);}
+                    return;
                 }
-                if(open) Scan(false);
-            } catch(Exception ex) { Warn("Update",ex); stockValid=false; }
+                if(open) RefreshPanelData(false);
+            } catch(Exception ex) {Warn("Update",ex);stockValid=false;ClearPanelStock();}
+        }
+        private float MaxPanelScale()
+        {
+            return Math.Max(0.01f,Math.Min((Screen.width-24f)/1024f,(Screen.height-24f)/680f));
+        }
+        private float FitScale(float requested)
+        {
+            float max=MaxPanelScale();
+            return Mathf.Clamp(requested,Math.Min(0.65f,max),max);
+        }
+        private void SavePanelScale()
+        {
+            if(windowScale==null || Math.Abs(windowScale.Value-preferredScale)<0.0001f) return;
+            try {windowScale.Value=preferredScale;Config.Save();}
+            catch(Exception ex) {Warn("Window size",ex);}
+        }
+        private void ChangePanelScale(float value,bool save)
+        {
+            preferredScale=FitScale(value);
+            if(save) SavePanelScale();
+        }
+        private void EndPanelResize()
+        {
+            if(resizeControl==0) return;
+            if(GUIUtility.hotControl==resizeControl) GUIUtility.hotControl=0;
+            resizeControl=0; SavePanelScale();
         }
         private void OnGUI()
         {
-            if(!open) return;
+            if(!open) {EndPanelResize();return;}
             try {
-                panelScale=Math.Min(1.15f,Math.Min((Screen.width-24f)/1024f,(Screen.height-24f)/680f));
-                if(panelScale<0.45f) return;
+                panelScale=FitScale(preferredScale);
+                if(panelScale<0.45f) {EndPanelResize();return;}
                 EnsurePanelStyles();
                 float w=1024f*panelScale, h=680f*panelScale;
                 GUI.Window(0x474B32,new Rect((Screen.width-w)/2f,(Screen.height-h)/2f,w,h),
                     DrawWindow,"",GUIStyle.none);
-            } catch(Exception ex) { Warn("GUI",ex); open=false; }
+            } catch(Exception ex) {Warn("GUI",ex);EndPanelResize();ClosePanel();}
+        }
+        private void HandlePanelResize()
+        {
+            Rect grip=PanelRect(998,654,26,26);
+            int control=GUIUtility.GetControlID(0x474B33,FocusType.Passive,grip);
+            Event e=Event.current;
+            if(resizeControl!=0 && GUIUtility.hotControl!=resizeControl) EndPanelResize();
+            if(e.type==EventType.MouseDown && e.button==0 && grip.Contains(e.mousePosition)) {
+                GUIUtility.hotControl=control; resizeControl=control;
+                resizeStartMouse=GUIUtility.GUIToScreenPoint(e.mousePosition); resizeStartScale=panelScale;
+                e.Use();
+            } else if(resizeControl!=0 && GUIUtility.hotControl==resizeControl && e.type==EventType.MouseDrag) {
+                Vector2 delta=GUIUtility.GUIToScreenPoint(e.mousePosition)-resizeStartMouse;
+                // The window stays centered; the corner moves by half of the full size change.
+                float change=2f*(delta.x*1024f+delta.y*680f)/(1024f*1024f+680f*680f);
+                ChangePanelScale(resizeStartScale+change,false); e.Use();
+            } else if(resizeControl!=0 && e.type==EventType.MouseUp && e.button==0) {
+                EndPanelResize(); e.Use();
+            }
+        }
+        private void DrawResizeGrip()
+        {
+            Color c=resizeControl!=0||PanelRect(998,654,26,26).Contains(Event.current.mousePosition)?UiGold:UiMuted;
+            for(int i=0;i<3;i++) for(int j=0;j<=i;j++) Block(1006+6*j,660+6*i,3,3,c);
         }
         private int FontPixels(int size) { return Math.Max(9,Mathf.RoundToInt(size*panelScale)); }
         private GUIStyle TextStyle(int size,bool bold,TextAnchor anchor)
@@ -567,16 +690,28 @@ namespace GK2.GlobalStockManager
             if(!panelDirty && (!onlyStock||now<nextFilterRefresh)) return;
             panelDirty=false; nextFilterRefresh=now+1f;
             var keys=new HashSet<string>(StringComparer.Ordinal);
-            if(!onlyLimits) {
+            if(onlyLimits) {
+                keys.UnionWith(Limits.Keys);
+            } else if(showCatalog) {
                 keys.UnionWith(Groups.Keys);
                 foreach(string k in Definitions.Keys)
                     if(showVariants||!GroupFor.ContainsKey(k)||Limits.ContainsKey(k)) keys.Add(k);
+                keys.UnionWith(Limits.Keys);
+            } else if(PanelStockReady) {
+                // All = only actual, positive chest stock. Group qualities unless explicitly expanded.
+                foreach(var e in panelStock) {
+                    if(e.Value<=0) continue;
+                    string group;
+                    if(!showVariants && GroupFor.TryGetValue(e.Key,out group)) {
+                        keys.Add(group);
+                        if(Limits.ContainsKey(e.Key)) keys.Add(e.Key);
+                    } else keys.Add(e.Key);
+                }
             }
-            keys.UnionWith(Limits.Keys);
             string q=search.Trim();
             panelItems.Clear();
             foreach(string k in keys) {
-                if(onlyStock && (!IsMeasured(k)||Amount(k)<=0)) continue;
+                if((onlyStock || (!onlyLimits&&!showCatalog)) && (!PanelMeasured(k)||PanelAmount(k)<=0)) continue;
                 if(q.Length>0 && k.IndexOf(q,StringComparison.OrdinalIgnoreCase)<0 &&
                     Label(k).IndexOf(q,StringComparison.CurrentCultureIgnoreCase)<0) continue;
                 panelItems.Add(k);
@@ -590,9 +725,14 @@ namespace GK2.GlobalStockManager
             int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
             page=Math.Max(0,Math.Min(page,pages-1));
             int selectedIndex=selectedProduct==null?-1:panelItems.IndexOf(selectedProduct);
-            if(selectedIndex<page*ListRows || selectedIndex>=(page+1)*ListRows) {
-                selectedProduct=panelItems.Count==0?null:panelItems[page*ListRows];
-            }
+            if(selectedIndex>=0) page=selectedIndex/ListRows;
+            else selectedProduct=panelItems.Count==0?null:panelItems[page*ListRows];
+        }
+        private void SetPanelTab(bool limits,bool catalog)
+        {
+            if(onlyLimits==limits && showCatalog==catalog) return;
+            onlyLimits=limits; showCatalog=catalog; onlyStock=false; selectedProduct=null;
+            ResetPanelFilter();
         }
         private void SelectPanelPage(int requested)
         {
@@ -631,13 +771,14 @@ namespace GK2.GlobalStockManager
             bool previousEnabled=GUI.enabled;
             try {
                 GUI.color=Color.white; GUI.contentColor=Color.white;
+                HandlePanelResize();
                 Block(0,0,1024,680,UiBackground); Block(0,0,1024,3,UiGold);
                 Text(22,12,660,34,"GLOBAL STOCK MANAGER",panelTitle,UiText);
-                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.3  •  "+hotkey.Value,panelSmall,UiMuted);
+                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.4  •  "+hotkey.Value,panelSmall,UiMuted);
                 if(Button(708,23,194,35,enabled.Value?"Limity: WŁĄCZONE":"Limity: WYŁĄCZONE",false,enabled.Value)) {
                     enabled.Value=!enabled.Value; Config.Save();
                 }
-                if(Button(914,23,88,35,"Zamknij")) { open=false; return; }
+                if(Button(914,23,88,35,"Zamknij")) { EndPanelResize(); ClosePanel(); return; }
                 int reached=0;
                 if(stockValid && ready && enabled.Value)
                     foreach(var e in Limits) if(IsMeasured(e.Key)&&Amount(e.Key)>=e.Value) reached++;
@@ -649,25 +790,29 @@ namespace GK2.GlobalStockManager
                     Text(40,175,944,34,!ready?"Mod nie kontroluje produkcji":"Wczytaj zapis gry jednoosobowej",panelHeading,UiAmber);
                     Text(40,218,944,70,!ready?"Sprawdź BepInEx/LogOutput.log. Nie można potwierdzić zgodności moda z grą.":"Po wczytaniu świata wyświetlą się produkty i zapisane limity.",panelWrap,UiMuted);
                     Text(40,290,944,50,info,panelWrap,UiText);
-                    if(Button(40,365,160,36,"Odśwież dane")) { Scan(true); panelDirty=true; }
+                    if(Button(40,365,160,36,"Odśwież dane")) {RefreshPanelData(true);panelDirty=true;}
+                    DrawPanelFooter();
                     return;
                 }
                 Frame(22,154,400,478,UiSurface);
                 Frame(432,154,570,478,UiSurface);
-                Text(34,164,376,25,"Produkty",panelHeading,UiText);
+                Text(34,164,376,25,onlyLimits?"Produkty z limitem":showCatalog?"Katalog produktów":"Produkty w skrzyniach",panelHeading,UiText);
                 string newSearch=Field(34,195,320,34,search,"gsm_search",100);
                 if(newSearch!=search) {search=newSearch;ResetPanelFilter();}
                 if(search.Length==0 && GUI.GetNameOfFocusedControl()!="gsm_search")
                     Text(46,195,296,34,"Szukaj nazwy lub ID...",panelText,UiMuted);
                 if(Button(360,195,50,34,"X")) {search="";ResetPanelFilter();}
-                if(Button(34,236,184,30,"Wszystkie",false,!onlyLimits)&&onlyLimits) {onlyLimits=false;ResetPanelFilter();}
-                if(Button(226,236,184,30,"Z limitem",false,onlyLimits)&&!onlyLimits) {onlyLimits=true;ResetPanelFilter();}
+                if(Button(34,236,120,30,"Wszystkie",false,!onlyLimits&&!showCatalog)) SetPanelTab(false,false);
+                if(Button(162,236,120,30,"Z limitem",false,onlyLimits)) SetPanelTab(true,false);
+                if(Button(290,236,120,30,"Katalog",false,showCatalog)) SetPanelTab(false,true);
                 if(Button(34,271,184,25,(showVariants?"[x] ":"[ ] ")+"Osobne jakości")) {
                     showVariants=!showVariants; ResetPanelFilter();
                 }
-                if(Button(226,271,184,25,(onlyStock?"[x] ":"[ ] ")+"Tylko w zapasie")) {
-                    onlyStock=!onlyStock; ResetPanelFilter();
-                }
+                if(onlyLimits||showCatalog) {
+                    if(Button(226,271,184,25,(onlyStock?"[x] ":"[ ] ")+"Tylko w zapasie")) {
+                        onlyStock=!onlyStock; ResetPanelFilter();
+                    }
+                } else Text(230,271,176,25,"Tylko posiadane",panelSmall,UiMuted);
                 EnsurePanelItems();
                 int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
                 if(Event.current.type==EventType.ScrollWheel && PanelRect(34,300,376,280).Contains(Event.current.mousePosition)) {
@@ -679,15 +824,23 @@ namespace GK2.GlobalStockManager
                     if(index>=panelItems.Count) break;
                     DrawProductButton(panelItems[index],300+i*40);
                 }
-                if(panelItems.Count==0) Text(42,320,360,52,"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
+                if(panelItems.Count==0) Text(42,320,360,52,!PanelStockReady&&!onlyLimits&&!showCatalog?"Oczekiwanie na zawartość skrzyń...":"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
                 if(Button(34,590,44,30,"<")&&page>0) SelectPanelPage(page-1);
                 if(Button(366,590,44,30,">")&&page+1<pages) SelectPanelPage(page+1);
                 Text(90,590,262,30,(page+1)+" / "+pages+"  •  "+panelItems.Count+" pozycji",panelText,UiMuted);
                 DrawProductDetails();
-                Text(23,639,755,18,"Cache skrzyń  •  Liczone ID: "+trackedItems.Count+"  •  Bez transportu i ekwipunku",panelSmall,UiMuted);
-                Text(23,657,755,18,String.IsNullOrEmpty(info)?"Pełna partia może czekać, jeśli nie mieści się w limicie.":info,panelSmall,UiMuted);
-                if(Button(826,641,176,29,"Odśwież dane")) {Scan(true); panelDirty=true;}
+                DrawPanelFooter();
             } finally { GUI.color=previousColor; GUI.contentColor=previousContent; GUI.enabled=previousEnabled; }
+        }
+        private void DrawPanelFooter()
+        {
+            Text(23,639,685,18,"W skrzyniach: "+(PanelStockReady?panelStock.Count.ToString():"—")+" ID  •  Limity: "+trackedItems.Count+" ID  •  Bez transportu",panelSmall,UiMuted);
+            Text(23,657,685,18,String.IsNullOrEmpty(info)?"Rozmiar: przeciągnij prawy dolny róg lub użyj − / +.":info,panelSmall,UiMuted);
+            if(Button(720,641,120,29,"Odśwież")) {RefreshPanelData(true);panelDirty=true;}
+            if(Button(847,641,34,29,"-")) ChangePanelScale(panelScale-0.1f,true);
+            if(Button(887,641,34,29,"+")) ChangePanelScale(panelScale+0.1f,true);
+            if(Button(927,641,66,29,"Reset")) ChangePanelScale(1.15f,true);
+            DrawResizeGrip();
         }
         private void DrawProductButton(string key,float y)
         {
@@ -701,7 +854,7 @@ namespace GK2.GlobalStockManager
                 selectedProduct=key; GUI.FocusControl("");
             }
             Color stateColor; string state=StatusFor(key,out stateColor);
-            string measured=IsMeasured(key)?Amount(key).ToString():"—";
+            string measured=PanelMeasured(key)?PanelAmount(key).ToString():"—";
             int cap; bool own=Limits.TryGetValue(key,out cap);
             string summary=own?measured+" / "+cap:measured;
             Text(44,y+2,235,20,Label(key),panelText,UiText);
@@ -718,8 +871,8 @@ namespace GK2.GlobalStockManager
                 return;
             }
             int cap; bool own=Limits.TryGetValue(key,out cap);
-            bool measured=IsMeasured(key);
-            long count=measured?Amount(key):0;
+            bool measured=PanelMeasured(key);
+            long count=measured?PanelAmount(key):0;
             string effective=EffectiveLimitKey(key);
             Color stateColor; string state=StatusFor(key,out stateColor);
             Text(450,163,534,30,Label(key),panelHeading,UiText);
@@ -740,7 +893,7 @@ namespace GK2.GlobalStockManager
                 note="Obowiązuje też wspólny limit grupy: "+(IsMeasured(effective)?Amount(effective).ToString():"—")+" / "+Limits[effective]+".";
             else if(own&&!measured) note="Zapas zostanie przeliczony przy następnej aktualizacji cache.";
             else if(own) note="Pozostało miejsca do limitu: "+Math.Max(0L,(long)cap-count)+" szt.";
-            else note="Bez ustawionego limitu produkt nie jest osobno monitorowany.";
+            else note="Zapas jest widoczny w F6; produkcja nie ma osobnego limitu.";
             if(own && GroupKey(key)!=null && !String.Equals(GroupKey(key),key,StringComparison.Ordinal) && Limits.ContainsKey(GroupKey(key)))
                 note="Obowiązuje również limit grupy jakości: "+(IsMeasured(GroupKey(key))?Amount(GroupKey(key)).ToString():"—")+" / "+Limits[GroupKey(key)]+".";
             Text(450,366,534,32,note,panelWrap,UiMuted);
