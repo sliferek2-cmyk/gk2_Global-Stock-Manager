@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace GK2.GlobalStockManager
 {
-    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.0")]
+    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static Plugin Me;
@@ -35,9 +35,18 @@ namespace GK2.GlobalStockManager
         private string search = "";
         private bool open, onlyLimits, onlyStock, showVariants, ready, stockValid;
         private bool legacyInput = true;
-        private int page, objectsCount, sceneCount;
-        private float nextScan, nextCatalog;
+        private int page;
+        private float nextIndex, nextReconcile;
         private object scannedWorld, catalogBalance;
+        // Only chest definitions and configured item IDs, never the entire scene's objects.
+        private readonly List<string> chestDefIds = new List<string>();
+        private readonly HashSet<string> trackedItems = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<Inventory,Dictionary<string,long>> chestStock =
+            new Dictionary<Inventory,Dictionary<string,long>>(ReferenceComparer.Instance);
+        private readonly HashSet<Inventory> dirtyChests = new HashSet<Inventory>(ReferenceComparer.Instance);
+        private bool scopeDirty = true;
+        private const float IndexInterval = 5f;
+        private const float ReconcileInterval = 3f;
         private Vector2 scroll;
         private const int PageSize = 15;
         private const string GroupPrefix = "group:";
@@ -57,21 +66,20 @@ namespace GK2.GlobalStockManager
                 var targets = new List<PatchSpec> {
                     new PatchSpec("CraftComponent", "GetStartCraftStatus", "CraftStatus", "AfterStartStatus", false, "CraftElementBase", "MultiInventory"),
                     new PatchSpec("CraftComponent", "PreFinishUpdate", "System.Void", "BeforePreFinish", true, "System.Single"),
-                    new PatchSpec("CraftComponent", "PreFinishUpdate", "System.Void", "AfterPreFinish", false, "System.Single"),
                     new PatchSpec("PlantOrder", "CanBeTakenBy", "System.Boolean", "AfterPlantOrder", false, "ZombieWgoData"),
                     new PatchSpec("GatherOrder", "CanBeTakenBy", "System.Boolean", "AfterGatherOrder", false, "ZombieWgoData"),
                     new PatchSpec("ZombieHPActivity", "UseTool", "System.Void", "BeforeHarvestHit", true, "Item", "System.Int32"),
-                    new PatchSpec("ZombieHPActivity", "UseTool", "System.Void", "AfterHarvestHit", false, "Item", "System.Int32"),
                     new PatchSpec("ZombieWgoData", "FisherFinishFishing", "System.Void", "BeforeFishingFinish", true),
-                    new PatchSpec("ZombieWgoData", "FisherFinishFishing", "System.Void", "AfterFishingFinish", false)
+                    new PatchSpec("Inventory", "NotifyItemsAdded", "System.Void", "AfterChestChanged", false, "List<Item>"),
+                    new PatchSpec("Inventory", "NotifyItemsRemoved", "System.Void", "AfterChestChanged", false, "List<Item>")
                 };
                 foreach (var t in targets) t.Resolve();
                 // Critical fields/properties required by the stock scanner and completion guard.
-                string[] checks = { "WorldData.gameSceneDataList", "GameSceneData.wgoDataList", "GameSceneData.droppedItems", "GameSceneData.queuedDrops", "WgoData.inventory", "WgoData.craftInventory", "Item.inventory", "Item.Count", "Inventory.Data", "GameBalance.itemDefs", "GameBalance.starGroupItemsCache", "CraftComponent.finishHeldTimer", "CraftElementBase.PreOutputItems", "CraftElementBase.PreToWgoOnFinishItems", "CraftElementBase.isFinishOutputUpdated", "CraftComponent.HasPreFinishUpdate", "CraftComponent.IsPreFinishHeld", "ZombieHPActivity.WgoData", "ZombieWgoData.fisherFishingDefId" };
+                string[] checks = { "GameBalance.wgoDefs", "WGODef.interactionType", "WGODef.inventorySize", "WgoData.Inventory", "Item.Inventory", "Item.Count", "Inventory.Data", "GameBalance.itemDefs", "GameBalance.starGroupItemsCache", "CraftComponent.finishHeldTimer", "CraftElementBase.PreOutputItems", "CraftElementBase.PreToWgoOnFinishItems", "CraftElementBase.isFinishOutputUpdated", "CraftComponent.HasPreFinishUpdate", "CraftComponent.IsPreFinishHeld", "ZombieHPActivity.WgoData", "ZombieWgoData.fisherFishingDefId" };
                 foreach (string check in checks) { int i=check.IndexOf('.'); if (R.Member(R.Type(check.Substring(0,i)),check.Substring(i+1))==null) throw new MissingMemberException(check); }
                 foreach (var t in targets) t.Apply(harmony);
                 ready = true;
-                Logger.LogInfo("Global Stock Manager 0.1.0: 6 hook points installed. F6 opens the panel.");
+                Logger.LogInfo("Global Stock Manager 0.1.1: chest-index cache enabled; 8 hook points. F6 opens the panel.");
             }
             catch (Exception ex)
             {
@@ -103,7 +111,7 @@ namespace GK2.GlobalStockManager
         {
             object balance=R.Static("GameBalance","Me");
             if(balance==null) return false;
-            if(ReferenceEquals(catalogBalance,balance) && Definitions.Count>0 && Time.realtimeSinceStartup<nextCatalog) return true;
+            if(ReferenceEquals(catalogBalance,balance) && Definitions.Count>0) return true;
             Definitions.Clear(); Names.Clear(); Groups.Clear(); GroupFor.Clear();
             foreach(object d in R.Many(R.Get(balance,"itemDefs"))) {
                 string id=R.Id(d); if(String.IsNullOrEmpty(id)) continue;
@@ -121,7 +129,13 @@ namespace GK2.GlobalStockManager
                 foreach(string m in members) GroupFor[m]=key;
                 Names[key]=Names[members[0]]+" (wszystkie jakości)";
             }
-            catalogBalance=balance; nextCatalog=Time.realtimeSinceStartup+30f;
+            chestDefIds.Clear();
+            foreach(WGODef def in ((GameBalance)balance).wgoDefs) {
+                if(def==null || def.interactionType!=WGODef.InteractionType.Chest || def.inventorySize==0) continue;
+                string id=R.Id(def);
+                if(!String.IsNullOrEmpty(id)) chestDefIds.Add(id);
+            }
+            catalogBalance=balance; scopeDirty=true; nextIndex=0f;
             return Definitions.Count>0;
         }
         internal string GroupKey(string id) { string key; return GroupFor.TryGetValue(id,out key)?key:(Groups.ContainsKey(GroupPrefix+id)?GroupPrefix+id:null); }
@@ -132,79 +146,168 @@ namespace GK2.GlobalStockManager
             if(Groups.TryGetValue(key,out members)) { long total=0; foreach(string id in members) if(Stock.TryGetValue(id,out n)) total+=n; return total; }
             return Stock.TryGetValue(key,out n)?n:0;
         }
+        private void ResetStock()
+        {
+            Stock.Clear(); chestStock.Clear(); dirtyChests.Clear(); trackedItems.Clear();
+            scopeDirty=true; stockValid=false; nextIndex=0f; nextReconcile=0f;
+        }
+        private void ResetScope()
+        {
+            trackedItems.Clear();
+            foreach(string key in Limits.Keys) {
+                List<string> members;
+                if(Groups.TryGetValue(key,out members)) trackedItems.UnionWith(members);
+                else if(!key.StartsWith(GroupPrefix,StringComparison.Ordinal)) trackedItems.Add(key);
+            }
+            Stock.Clear();
+            foreach(var entry in chestStock) { entry.Value.Clear(); dirtyChests.Add(entry.Key); }
+            scopeDirty=false; nextIndex=0f; nextReconcile=0f;
+        }
+        internal bool IsMeasured(string key)
+        {
+            if(scopeDirty || !stockValid) return false;
+            List<string> members;
+            return Groups.TryGetValue(key,out members)
+                ? members.All(m=>trackedItems.Contains(m)) : trackedItems.Contains(key);
+        }
+        private void ApplyDelta(Dictionary<string,long> amounts,int sign)
+        {
+            foreach(var e in amounts) {
+                long n; Stock.TryGetValue(e.Key,out n);
+                n+=sign*e.Value;
+                if(n<=0) Stock.Remove(e.Key); else Stock[e.Key]=n;
+            }
+        }
+        private void RefreshChestIndex(WorldData world)
+        {
+            // Game's own cached lookup by definition ID. No wgoDataList traversal.
+            var current=new HashSet<Inventory>(ReferenceComparer.Instance);
+            var roots=new HashSet<Item>(ReferenceComparer.Instance);
+            foreach(string id in chestDefIds) {
+                var entries=world.GetWgoDataList(id);
+                if(entries==null) continue;
+                foreach(WgoData wgo in entries) {
+                    if(wgo==null || wgo is ZombieWgoData) continue;
+                    Inventory inv=wgo.Inventory;
+                    if(inv!=null && inv.Data!=null && roots.Add(inv.Data)) current.Add(inv);
+                }
+            }
+            foreach(Inventory inv in chestStock.Keys.ToArray()) {
+                if(current.Contains(inv)) continue;
+                ApplyDelta(chestStock[inv],-1); chestStock.Remove(inv); dirtyChests.Remove(inv);
+            }
+            foreach(Inventory inv in current) {
+                if(chestStock.ContainsKey(inv)) continue;
+                chestStock.Add(inv,new Dictionary<string,long>(StringComparer.Ordinal));
+                dirtyChests.Add(inv);
+            }
+        }
+        private void RefreshChest(Inventory inv)
+        {
+            var amounts=new Dictionary<string,long>(StringComparer.Ordinal);
+            Item root=inv.Data;
+            if(root!=null && root.Inventory!=null) {
+                foreach(Item item in root.Inventory) {
+                    if(item==null) continue;
+                    string id=R.Id(item);
+                    if(trackedItems.Contains(id) && item.Count>0) Add(amounts,id,item.Count);
+                }
+            }
+            ApplyDelta(chestStock[inv],-1);
+            chestStock[inv]=amounts; ApplyDelta(amounts,1);
+        }
+        internal void ChestChanged(Inventory inv,List<Item> items)
+        {
+            // The common case (a zombie, player or workbench inventory) is O(1).
+            if(!stockValid || trackedItems.Count==0 || !chestStock.ContainsKey(inv)) return;
+            if(items==null || items.Count==0) { dirtyChests.Add(inv); return; }
+            foreach(Item item in items) {
+                if(item!=null && trackedItems.Contains(R.Id(item))) {
+                    dirtyChests.Add(inv); return;
+                }
+            }
+        }
         internal bool Scan(bool force)
         {
-            object world=World();
-            if(world==null) { stockValid=false; scannedWorld=null; Stock.Clear(); return false; }
-            if(!force && stockValid && ReferenceEquals(world,scannedWorld) && Time.realtimeSinceStartup<nextScan) return true;
+            WorldData world=World() as WorldData;
+            if(world==null) { if(scannedWorld!=null || stockValid) ResetStock(); scannedWorld=null; return false; }
+            if(!ReferenceEquals(world,scannedWorld)) { ResetStock(); scannedWorld=world; }
+            float now=Time.realtimeSinceStartup;
+            if(!force && !scopeDirty && stockValid && dirtyChests.Count==0 && now<nextIndex && now<nextReconcile) return true;
             if(!EnsureCatalog()) return false;
-            var next=new Dictionary<string,long>(StringComparer.Ordinal);
-            var seen=new HashSet<object>(ReferenceComparer.Instance);
-            var seenWgos=new HashSet<object>(ReferenceComparer.Instance);
-            int sc=0, wc=0;
-            foreach(object scene in R.Many(R.Get(world,"gameSceneDataList"))) {
-                if(scene==null) continue; sc++;
-                foreach(object wgo in R.Many(R.Get(scene,"wgoDataList"))) {
-                    if(wgo==null || !seenWgos.Add(wgo)) continue; wc++;
-                    // A standing crop is not warehouse stock. Its contents are checked at harvest.
-                    object def=R.Get(wgo,"Definition");
-                    bool garden=IsStandingCrop(wgo,def);
-                    if(!garden) {
-                        AddInventory(R.Get(wgo,"inventory"),next,seen);
-                        AddInventory(R.Get(wgo,"craftInventory"),next,seen);
-                    }
-                    if(R.Is(wgo,"ZombieWgoData")) {
-                        foreach(string f in new[]{"porterInventory","gardenerCargoInventory","fisherCargoInventory"}) AddInventory(R.Get(wgo,f),next,seen);
-                        foreach(string f in new[]{"caretakerPortableItem","gardenerPortableItem","conveyorTransporterPortableItem","zombieItem"}) AddItem(R.Get(wgo,f),next,seen,true);
-                    }
+            try {
+                if(scopeDirty) ResetScope();
+                if(trackedItems.Count==0) {
+                    Stock.Clear(); chestStock.Clear(); dirtyChests.Clear();
+                    nextIndex=now+IndexInterval; nextReconcile=now+ReconcileInterval; stockValid=true; return true;
                 }
-                foreach(string f in new[]{"droppedItems","queuedDrops"}) foreach(object drop in R.Many(R.Get(scene,f))) AddItem(R.Get(drop,"Item"),next,seen,true);
-            }
-            object player=R.Static("MainGame","PlayerData");
-            AddInventory(R.Get(player,"Inventory"),next,seen);
-            AddInventory(R.Get(player,"toolBeltInventory"),next,seen);
-            foreach(object item in R.Many(R.Get(player,"OverheadItems"))) AddItem(item,next,seen,true);
-            Stock.Clear(); foreach(var e in next) Stock[e.Key]=e.Value;
-            objectsCount=wc; sceneCount=sc; stockValid=sc>0; scannedWorld=world; nextScan=Time.realtimeSinceStartup+0.5f;
-            return stockValid;
+                if(force || now>=nextIndex) {
+                    RefreshChestIndex(world); nextIndex=now+IndexInterval;
+                }
+                // Only changed chests normally; reconcile direct item-count changes as a fallback.
+                if(force || now>=nextReconcile) {
+                    dirtyChests.UnionWith(chestStock.Keys); nextReconcile=now+ReconcileInterval;
+                }
+                foreach(Inventory inv in dirtyChests) RefreshChest(inv);
+                dirtyChests.Clear(); stockValid=true; return true;
+            } catch { ResetStock(); throw; }
         }
-        internal void Invalidate() { nextScan=0; }
-        private static void AddInventory(object inv,Dictionary<string,long> target,HashSet<object> seen) { AddItem(R.Get(inv,"Data"),target,seen,false); }
-        private static void AddItem(object item,Dictionary<string,long> target,HashSet<object> seen,bool countSelf)
+        internal void Invalidate() { scopeDirty=true; }
+        internal bool HasLimitFor(string id)
+        {
+            if(String.IsNullOrEmpty(id)) return false;
+            if(Limits.ContainsKey(id)) return true;
+            List<string> members;
+            if(Groups.TryGetValue(id,out members)) {
+                foreach(string m in members) if(Limits.ContainsKey(m)) return true;
+                return false;
+            }
+            string group=GroupKey(id);
+            return group!=null && Limits.ContainsKey(group);
+        }
+        private void AddLimited(Dictionary<string,long> target,string id,long quantity)
+        {
+            if(HasLimitFor(id)) Add(target,id,quantity);
+        }
+        // Only used to estimate a crop's output, not to scan the global stock.
+        private void AddInventory(object inv,Dictionary<string,long> target,HashSet<object> seen)
+        {
+            AddItem(R.Get(inv,"Data"),target,seen,false);
+        }
+        private void AddItem(object item,Dictionary<string,long> target,HashSet<object> seen,bool countSelf)
         {
             if(item==null || !seen.Add(item)) return;
-            if(countSelf && !R.Bool(R.Get(item,"IsEmpty"))) Add(target,R.Id(item),R.Num(R.Get(item,"Count")));
+            if(countSelf) {
+                string id=R.Id(item);
+                if(HasLimitFor(id) && !R.Bool(R.Get(item,"IsEmpty"))) Add(target,id,R.Num(R.Get(item,"Count")));
+            }
             foreach(object child in R.Many(R.Get(item,"inventory"))) AddItem(child,target,seen,true);
         }
         internal static void Add(Dictionary<string,long> target,string id,long quantity) {
             if(String.IsNullOrEmpty(id)||quantity<=0) return; long old; target.TryGetValue(id,out old); target[id]=old+quantity;
         }
         // Evaluate limits on exact item IDs and shared quality groups. Potential group output is conservative.
-        internal bool WouldBlock(Dictionary<string,long> output,bool fresh,bool thresholdOnly)
+        internal bool WouldBlock(Dictionary<string,long> output,bool thresholdOnly)
         {
             if(!Active || output.Count==0) return false;
             var combined=new Dictionary<string,long>(StringComparer.Ordinal);
             foreach(var e in output) {
                 long quantity=thresholdOnly?1:e.Value;
                 if(e.Key.StartsWith(GroupPrefix,StringComparison.Ordinal)) {
-                    Add(combined,e.Key,quantity);
+                    if(Limits.ContainsKey(e.Key)) Add(combined,e.Key,quantity);
                     List<string> members;
-                    if(Groups.TryGetValue(e.Key,out members)) foreach(string m in members) Add(combined,m,quantity);
+                    if(Groups.TryGetValue(e.Key,out members))
+                        foreach(string m in members) if(Limits.ContainsKey(m)) Add(combined,m,quantity);
                 } else {
-                    Add(combined,e.Key,quantity);
-                    string g=GroupKey(e.Key); if(g!=null) Add(combined,g,quantity);
+                    if(Limits.ContainsKey(e.Key)) Add(combined,e.Key,quantity);
+                    string g=GroupKey(e.Key);
+                    if(g!=null && Limits.ContainsKey(g)) Add(combined,g,quantity);
                 }
             }
-            if(!combined.Keys.Any(k=>Limits.ContainsKey(k))) return false;
-            // Avoid repeated full scans for a currently blocked job; check cached stock first.
-            if(!Scan(false)) return false;
+            // Unrelated production never triggers even a cached stock query.
+            if(combined.Count==0 || !Scan(false)) return false;
             foreach(var e in combined) {
-                int cap;
-                if(Limits.TryGetValue(e.Key,out cap) && Amount(e.Key)+(thresholdOnly?1:e.Value)>cap) return true;
-            }
-            if(fresh && Scan(true)) foreach(var e in combined) {
-                int cap;
-                if(Limits.TryGetValue(e.Key,out cap) && Amount(e.Key)+(thresholdOnly?1:e.Value)>cap) return true;
+                if(Amount(e.Key)+(thresholdOnly?1:e.Value)>Limits[e.Key]) return true;
             }
             return false;
         }
@@ -217,20 +320,28 @@ namespace GK2.GlobalStockManager
             // Precomputed game output, if already available, also captures custom result IDs.
             AddItemCounts(R.Get(element,"PreOutputItems"),result,true);
             AddItemCounts(R.Get(element,"PreToWgoOnFinishItems"),result,true);
+            if(R.Bool(R.Get(element,"HasCustomCraftOutput")))
+                foreach(object item in R.Many(R.Get(element,"customCraftOutput"))) AddLimited(result,R.Id(item),1);
             return result;
         }
         internal Dictionary<string,long> ExactCraft(object element)
         {
             var result=new Dictionary<string,long>(StringComparer.Ordinal);
             bool custom=R.Bool(R.Get(element,"HasCustomCraftOutput"));
-            if(custom) foreach(object item in R.Many(R.Get(element,"customCraftOutput"))) Add(result,R.Id(item),R.Num(R.Get(item,"Count")));
+            if(custom) foreach(object item in R.Many(R.Get(element,"customCraftOutput"))) {
+                string id=R.Id(item);
+                if(HasLimitFor(id)) Add(result,id,R.Num(R.Get(item,"Count")));
+            }
             else AddItemCounts(R.Get(element,"PreOutputItems"),result,false);
             AddItemCounts(R.Get(element,"PreToWgoOnFinishItems"),result,false);
             return result;
         }
-        private static void AddItemCounts(object list,Dictionary<string,long> target,bool onlyPresence)
+        private void AddItemCounts(object list,Dictionary<string,long> target,bool onlyPresence)
         {
-            foreach(object item in R.Many(list)) Add(target,Convert.ToString(R.Get(item,"itemId")),onlyPresence?1:R.Num(R.Get(item,"count")));
+            foreach(object item in R.Many(list)) {
+                string id=Convert.ToString(R.Get(item,"itemId"));
+                if(HasLimitFor(id)) Add(target,id,onlyPresence?1:R.Num(R.Get(item,"count")));
+            }
         }
         private void AddOutputDefinition(object output,object wgo,Dictionary<string,long> result,bool upperBound)
         {
@@ -241,6 +352,7 @@ namespace GK2.GlobalStockManager
         {
             string id=Convert.ToString(R.Get(e,"id")); if(String.IsNullOrEmpty(id)) return;
             if(R.Bool(R.Get(e,"isStarGroup")) && Groups.ContainsKey(GroupPrefix+id)) id=GroupPrefix+id;
+            if(!HasLimitFor(id)) return;
             long qty=1;
             if(upperBound) {
                 // Use maximum rather than re-rolling random harvest output.
@@ -278,7 +390,7 @@ namespace GK2.GlobalStockManager
             if(pos>=0) {
                 string crop=seed.Substring(0,pos);
                 string key=GroupKey(crop);
-                Add(result,key??crop,1);
+                AddLimited(result,key??crop,1);
                 // Some seed names have a quality suffix. The shared crop group is authoritative.
             }
             return result;
@@ -304,6 +416,7 @@ namespace GK2.GlobalStockManager
         }
         private void SaveLimits()
         {
+            Invalidate();
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(configFile));
                 string tmp=configFile+".tmp";
@@ -336,7 +449,7 @@ namespace GK2.GlobalStockManager
             try {
                 float w=Math.Min(1000f,Screen.width-32f), h=Math.Min(740f,Screen.height-32f);
                 if(w<300 || h<200) return;
-                GUI.Window(0x474B32,new Rect((Screen.width-w)/2f,(Screen.height-h)/2f,w,h),DrawWindow,"Global Stock Manager | F6 | v0.1.0");
+                GUI.Window(0x474B32,new Rect((Screen.width-w)/2f,(Screen.height-h)/2f,w,h),DrawWindow,"Global Stock Manager | F6 | v0.1.1");
             } catch(Exception ex) { Warn("GUI",ex); open=false; }
         }
         private void DrawWindow(int id)
@@ -348,8 +461,8 @@ namespace GK2.GlobalStockManager
             GUILayout.EndHorizontal();
             if(!ready) GUILayout.Label("Błąd zgodności: modyfikacja nie kontroluje produkcji.");
             if(!stockValid) { GUILayout.Label("Wczytaj zapis gry jednoosobowej, aby zobaczyć produkty i zapasy."); GUILayout.Label(info); return; }
-            GUILayout.Label("Globalny zapas: "+sceneCount+" scen, "+objectsCount+" obiektów | Aktywne limity: "+Limits.Count+" | -1 = bez limitu; 0 = STOP");
-            GUILayout.Label("Zliczane: magazyny, stanowiska, ładunki zombie, ekwipunek gracza, przedmioty na ziemi.");
+            GUILayout.Label("Skrzynie: "+chestStock.Count+" | Liczone ID: "+trackedItems.Count+" | Limity: "+Limits.Count+" | -1 = bez limitu; 0 = STOP");
+            GUILayout.Label("Tylko skrzynie i produkty z limitem. Brak zapasu dla pozostałych (—). Nie liczymy transportu, stanowisk ani ekwipunku.");
             GUILayout.BeginHorizontal(); GUILayout.Label("Szukaj:",GUILayout.Width(50));
             string s=GUILayout.TextField(search); if(s!=search) { search=s; page=0; scroll=Vector2.zero; }
             bool l=GUILayout.Toggle(onlyLimits," Tylko limity"); if(l!=onlyLimits) { onlyLimits=l; page=0; }
@@ -360,7 +473,7 @@ namespace GK2.GlobalStockManager
             foreach(string k in Definitions.Keys) if(showVariants||!GroupFor.ContainsKey(k)||Limits.ContainsKey(k)) keys.Add(k);
             foreach(string k in Limits.Keys) keys.Add(k);
             string query=search.Trim();
-            var filtered=keys.Where(k=>(!onlyLimits||Limits.ContainsKey(k))&&(!onlyStock||Amount(k)>0)&&(query.Length==0||k.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0||Label(k).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0)).OrderBy(k=>Label(k),StringComparer.CurrentCultureIgnoreCase).ThenBy(k=>k,StringComparer.Ordinal).ToList();
+            var filtered=keys.Where(k=>(!onlyLimits||Limits.ContainsKey(k))&&(!onlyStock||(IsMeasured(k)&&Amount(k)>0))&&(query.Length==0||k.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0||Label(k).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0)).OrderBy(k=>Label(k),StringComparer.CurrentCultureIgnoreCase).ThenBy(k=>k,StringComparer.Ordinal).ToList();
             int pages=Math.Max(1,(filtered.Count+PageSize-1)/PageSize); page=Math.Min(page,pages-1);
             GUILayout.BeginHorizontal(); if(GUILayout.Button("<",GUILayout.Width(40))&&page>0){page--;scroll=Vector2.zero;}
             GUILayout.Label("Strona "+(page+1)+" / "+pages+" ("+filtered.Count+")"); GUILayout.FlexibleSpace();
@@ -378,7 +491,7 @@ namespace GK2.GlobalStockManager
             string draft; if(!drafts.TryGetValue(key,out draft)) draft=has?cap.ToString():"-1";
             GUILayout.BeginHorizontal(GUI.skin.box);
             GUILayout.BeginVertical(GUILayout.MinWidth(220)); GUILayout.Label(Label(key)); GUILayout.Label(key); GUILayout.EndVertical();
-            GUILayout.Label(count.ToString(),GUILayout.Width(75));
+            GUILayout.Label(IsMeasured(key)?count.ToString():"—",GUILayout.Width(75));
             draft=GUILayout.TextField(draft,12,GUILayout.Width(70)); drafts[key]=draft;
             Color old=GUI.contentColor;
             if(!enabled.Value || !has) GUI.contentColor=Color.gray; else if(count>=cap) GUI.contentColor=new Color(1f,0.65f,0.25f); else GUI.contentColor=new Color(0.55f,1f,0.6f);
@@ -399,12 +512,11 @@ namespace GK2.GlobalStockManager
             try {
                 if(!p.ShouldGuard()||R.Bool(R.Get(__0,"IsStarted"))||!p.ZombieWorker(__instance,__0)) return;
                 object wgo=R.Get(__instance,"CraftableObject");
-                if(p.WouldBlock(p.CraftPotential(__0,wgo),false,true)) __result=CraftStatus.NotEnoughSpaceInMultiInventory;
+                if(p.WouldBlock(p.CraftPotential(__0,wgo),true)) __result=CraftStatus.NotEnoughSpaceInMultiInventory;
             } catch(Exception ex) { p.Warn("Craft start",ex); }
         }
-        public static bool BeforePreFinish(object __instance,float __0,out bool __state)
+        public static bool BeforePreFinish(object __instance,float __0)
         {
-            __state=false;
             Plugin p=Plugin.Me; if(p==null) return true;
             try {
                 if(!p.ShouldGuard()||!R.Bool(R.Get(__instance,"HasPreFinishUpdate"))||R.Bool(R.Get(__instance,"IsPreFinishHeld"))) return true;
@@ -415,43 +527,39 @@ namespace GK2.GlobalStockManager
                 float timer=Convert.ToSingle(R.Get(__instance,"finishHeldTimer"));
                 if(timer+__0<0.59999f) return true;
                 object wgo=R.Get(__instance,"CraftableObject");
+                // Do not roll or alter output for recipes without a configured limit.
+                if(p.CraftPotential(element,wgo).Count==0) return true;
                 if(!R.Bool(R.Get(element,"isFinishOutputUpdated"))) {
                     R.Call(element,"BindCraftable",new[]{R.Type("ICraftable")},wgo);
                     R.Call(element,"UpdateActualOutputBeforeFinish",Type.EmptyTypes);
                 }
-                // Fresh global stock before publishing actual, already rolled batch. Never discard output.
-                bool allowed=!p.WouldBlock(p.ExactCraft(element),true,false);
-                __state=allowed; return allowed;
+                // Check the rolled batch using the chest cache (dirty chests refreshed on demand).
+                return !p.WouldBlock(p.ExactCraft(element),false);
             } catch(Exception ex) { p.Warn("Craft completion",ex); return true; }
         }
-        public static void AfterPreFinish(bool __state) { if(__state && Plugin.Me!=null) Plugin.Me.Invalidate(); }
         public static void AfterPlantOrder(object __instance,ref bool __result)
         {
             Plugin p=Plugin.Me; if(p==null||!__result) return;
-            try { if(p.ShouldGuard()&&p.WouldBlock(p.Plant(__instance),false,true)) __result=false; } catch(Exception ex) {p.Warn("Garden planting",ex);}
+            try { if(p.ShouldGuard()&&p.WouldBlock(p.Plant(__instance),true)) __result=false; } catch(Exception ex) {p.Warn("Garden planting",ex);}
         }
         public static void AfterGatherOrder(object __instance,ref bool __result)
         {
             Plugin p=Plugin.Me; if(p==null||!__result) return;
-            try { if(p.ShouldGuard()&&p.WouldBlock(p.Harvest(R.Get(__instance,"TargetWgoData"),false),false,true)) __result=false; } catch(Exception ex){p.Warn("Garden order",ex);}
+            try { if(p.ShouldGuard()&&p.WouldBlock(p.Harvest(R.Get(__instance,"TargetWgoData"),false),true)) __result=false; } catch(Exception ex){p.Warn("Garden order",ex);}
         }
-        public static bool BeforeHarvestHit(object __instance,object __0,out bool __state)
+        public static bool BeforeHarvestHit(object __instance,object __0)
         {
-            __state=false;
             Plugin p=Plugin.Me; if(p==null) return true;
             try {
                 if(!p.ShouldGuard()) return true;
                 object zombie=R.Get(__instance,"Zombie"), wgo=R.Get(__instance,"WgoData");
                 if(zombie==null||wgo==null||Convert.ToString(R.Get(zombie,"ZombieType"))!="Gardener") return true;
                 // Check at every native tool strike (not every frame). Other zombie jobs and manual work untouched.
-                bool allowed=!p.WouldBlock(p.Harvest(wgo,true),true,false);
-                __state=allowed; return allowed;
+                return !p.WouldBlock(p.Harvest(wgo,true),false);
             } catch(Exception ex){p.Warn("Garden harvest",ex);return true;}
         }
-        public static void AfterHarvestHit(bool __state){ if(__state && Plugin.Me!=null) Plugin.Me.Invalidate(); }
-        public static bool BeforeFishingFinish(object __instance,out bool __state)
+        public static bool BeforeFishingFinish(object __instance)
         {
-            __state=false;
             Plugin p=Plugin.Me; if(p==null) return true;
             try {
                 if(!p.ShouldGuard()) return true;
@@ -459,14 +567,19 @@ namespace GK2.GlobalStockManager
                 if(String.IsNullOrEmpty(fishId)) return true;
                 object balance=R.Static("GameBalance","Me");
                 foreach(object def in R.Many(R.Get(balance,"zombieFishingDefs"))) if(R.Id(def)==fishId) {
-                    var output=new Dictionary<string,long>(); Plugin.Add(output,Convert.ToString(R.Get(def,"resultItemId")),1);
-                    bool allowed=!p.WouldBlock(output,true,false);
-                    __state=allowed; return allowed;
+                    string id=Convert.ToString(R.Get(def,"resultItemId"));
+                    if(!p.HasLimitFor(id)) return true;
+                    var output=new Dictionary<string,long>(); Plugin.Add(output,id,1);
+                    return !p.WouldBlock(output,false);
                 }
             } catch(Exception ex) {p.Warn("Fishing",ex);}
             return true;
         }
-        public static void AfterFishingFinish(bool __state){if(__state&&Plugin.Me!=null) Plugin.Me.Invalidate();}
+        public static void AfterChestChanged(Inventory __instance,List<Item> __0)
+        {
+            Plugin p=Plugin.Me; if(p==null) return;
+            try { p.ChestChanged(__instance,__0); } catch(Exception ex) { p.Warn("Chest cache event",ex); }
+        }
     }
 
     internal sealed class PatchSpec
@@ -484,7 +597,7 @@ namespace GK2.GlobalStockManager
         private static readonly Dictionary<string,MemberInfo> Members=new Dictionary<string,MemberInfo>();
         private static readonly Dictionary<string,MethodInfo> Methods=new Dictionary<string,MethodInfo>();
         private const BindingFlags Flags=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static|BindingFlags.DeclaredOnly;
-        internal static Type Type(string name){Type t;if(Types.TryGetValue(name,out t))return t;t=Game.GetType(name,false)??System.Type.GetType(name,false);if(t==null)throw new TypeLoadException(name);Types[name]=t;return t;}
+        internal static Type Type(string name){if(name=="List<Item>")return typeof(List<Item>);Type t;if(Types.TryGetValue(name,out t))return t;t=Game.GetType(name,false)??System.Type.GetType(name,false);if(t==null)throw new TypeLoadException(name);Types[name]=t;return t;}
         internal static MemberInfo Member(Type t,string name){string key=t.AssemblyQualifiedName+"|"+name;MemberInfo m;if(Members.TryGetValue(key,out m))return m;for(Type c=t;c!=null;c=c.BaseType){m=c.GetProperty(name,Flags);if(m==null)m=c.GetField(name,Flags);if(m!=null)break;}Members[key]=m;return m;}
         internal static MethodInfo Method(Type t,string name,Type[] args){string key=t.AssemblyQualifiedName+"|"+name+"|"+String.Join(",",args.Select(a=>a.AssemblyQualifiedName).ToArray());MethodInfo m;if(Methods.TryGetValue(key,out m))return m;for(Type c=t;c!=null;c=c.BaseType){m=c.GetMethod(name,Flags,null,args,null);if(m!=null)break;}Methods[key]=m;return m;}
         internal static object Get(object obj,string name){if(obj==null)return null;return Read(Member(obj.GetType(),name),obj);}

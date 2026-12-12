@@ -1,22 +1,18 @@
-# Weryfikacja statyczna wersji 0.1.0 alpha
+# Testy regresyjne 0.1.1
 
-SHA-256 Assembly-CSharp.dll: 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4
+## Weryfikacja statyczna API gry (SHA-256 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4)
 
-Sprawdzone sygnatury z biblioteki użytkownika:
-- CraftComponent::GetStartCraftStatus — CraftStatus (CraftElementBase, MultiInventory)
-- CraftComponent::PreFinishUpdate — void (float)
-- PlantOrder::CanBeTakenBy — bool (ZombieWgoData)
-- GatherOrder::CanBeTakenBy — bool (ZombieWgoData)
-- ZombieHPActivity::UseTool — void (Item, int)
-- ZombieWgoData::FisherFinishFishing — void ()
+- WorldData.GetWgoDataList(string) -> List<WgoData>; używa pamięci podręcznej obiektów według ID.
+- GameBalance.wgoDefs -> List<WGODef>; WGODef.interactionType zawiera Chest, a inventorySize jest polem int.
+- WgoData.Inventory -> Inventory; Inventory.Data -> Item; Item.Inventory -> List<Item>; Item.Count -> int.
+- Inventory.NotifyItemsAdded(List<Item>) i NotifyItemsRemoved(List<Item>) -> void.
+- Dotychczasowe 6 punktów zaczepienia produkcji zachowane. Usunięto trzy globalne invalidacje po zakończeniu produkcji.
 
-W poprzedniej paczce sprawdzono 19 krytycznych pól/właściwości, pomocnicze metody i wartości CraftStatus. Dziewięć przypadków modelu limitów w Pythonie zakończyło się pozytywnie (model logiki, nie uruchomienie C#). Kod źródłowy opublikowano bez zmian: Git blob d1f3c59595a90105a53c74405114073ffce5e1f1.
-
-Nie przeprowadzono kompilacji, testu BepInEx, interfejsu Unity ani rozgrywki. Instalator dostosowano do menedżera (wyszukiwanie katalogu nadrzędnego gry, obowiązkowy SHA, nazwa docelowej biblioteki). Test instalacji na Windows pozostaje konieczny.
-
-## Testy po instalacji na kopii zapisu
-1. Wczytaj grę jednoosobową, F6, znajdź dynię; ustaw wspólny limit jakości.
-2. Sprawdź kilka magazynów i przynajmniej dwóch zombie ogrodników. Przy zapełnieniu limitu kontroluj blokadę, po zmniejszeniu zapasu sprawdź wznowienie.
-3. Sprawdź zwykłe stanowisko, limit 0, -1 oraz ręczną produkcję.
-4. Zapisz grę, uruchom ponownie i sprawdź trwałość ustawień oraz LogOutput.log.
-5. Przy błędach wyłącz mod przez General.Enabled=false i prześlij logi.
+## Testy w grze wymagane po aktualizacji
+1. Włącz 0.1.1 z zachowanym limitem carrot = 50, bez panelu F6. Porównaj FPS z 0.1.0 i bez moda.
+2. F6: licznik skrzyń zamiast 1445 obiektów, liczba ID = 1 dla pojedynczego limitu (więcej dla grup jakości).
+3. Dodaj/wyjmij marchew ze skrzyni: zapas i blokada mają się zmienić. Zmiana innych przedmiotów nie powinna wymuszać ponownego liczenia.
+4. Marchewka u zombie, na ziemi lub w ekwipunku gracza nie wpływa na licznik. Po dostarczeniu do skrzyni zapas rośnie.
+5. Zbuduj i zdemontuj skrzynię; indeks ma się odświeżyć w ciągu 5 s przy aktywnej kontroli/panelu.
+6. Zmień limit na grupę jakości, usuń limit (-1), ustaw 0, przełącz zapis i sprawdź zachowanie ręcznej produkcji.
+7. Kontroluj LogOutput.log. Brak kompilacji i testów Unity w środowisku roboczym; nie deklarujemy zmierzonej poprawy FPS.

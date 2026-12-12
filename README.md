@@ -1,13 +1,24 @@
 # Global Stock Manager F6 — GK2
 
-Wersja **0.1.0 alpha**. Mod BepInEx 5 / HarmonyX do Graveyard Keeper 2. Panel w grze: **F6** (zmiana skrótu w konfiguracji). Wyszukiwanie produktów, globalne limity, grupy jakości, automatyczne wstrzymywanie i wznawianie produkcji zombie. Nie usuwa nadwyżek i nie nakłada limitów na ręczne wytwarzanie. Zakres: świat gry, magazyny, ekwipunek i transport w zakresie rozpoznanym przez skaner. Tryb jednoosobowy.
+**0.1.1 alpha – optymalizacja zapasów.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
 
-## Instalacja
+## Co się zmieniło
 
-Zalecane: [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Można także rozpakować repozytorium do `mody` w katalogu gry i uruchomić `Zbuduj-i-zainstaluj.cmd` (Windows). Zamknij grę, wykonaj kopię zapisów i zainstaluj wcześniej BepInEx 5/HarmonyX. Kompilacja lokalna z bibliotek gry, bez pobierania zależności i bez podmiany DLL gry. Docelowy plik: `BepInEx/plugins/GK2.GlobalStockManager/GK2.GlobalStockManager.dll`.
+- Zapas jest liczony wyłącznie w skrzyniach (definicje gry z interakcją Chest), przez istniejący indeks świata GetWgoDataList. Nie przeglądamy wszystkich obiektów scen.
+- Liczone są tylko produkty z ustawionym limitem oraz warianty jakości objęte wspólnym limitem. Pozostałe produkty pozostają w wyszukiwarce, bez liczników zapasu.
+- Każda skrzynia ma własną pamięć podręczną. Zdarzenia Inventory.NotifyItemsAdded / NotifyItemsRemoved oznaczają tylko zmienione skrzynie z limitowanym produktem. Zapas jest aktualizowany przed kolejną kontrolą limitu lub odświeżeniem panelu.
+- Indeks skrzyń odświeżamy co 5 sekund, a ich zawartość co 3 sekundy jako zabezpieczenie przed zmianami bez zdarzenia. Nie wykonujemy pełnego skanowania świata po każdej partii.
+- Nie liczymy ekwipunku gracza, bagażu zombie, przedmiotów na ziemi, stanowisk produkcyjnych ani zawartości toreb wewnątrz skrzyń. Nie rozpoznajemy osobnej flagi własności skrzyni: uwzględniamy skrzynie typu Chest dostępne w indeksie zapisanego świata.
+- Produkcja bez limitu nie uruchamia liczenia zapasu ani przedwczesnego losowania wyrobu.
 
-W grze wciśnij F6, znajdź produkt, wprowadź limit i zatwierdź: -1 = bez limitu, 0 = blokada, np. 300 = maksymalny zapas 300 sztuk. Dla dyni użyj grupy jakości. Limity są wspólne dla zapisów. Zmiana limitu nie usuwa zapasów. Produkcja może się zatrzymać przed limitem, jeśli kolejna partia się nie mieści.
+Ustaw np. 50 dla marchewki (carrot). Limit oznacza maksymalny zapas **w skrzyniach**, a nie sumę wytworzoną od początku gry. Gdy towar jest jeszcze niesiony przez zombie, może wystąpić przejściowa nadwyżka po dostarczeniu. Modyfikacja nie usuwa nadwyżek i nie blokuje produkcji ręcznej. -1 usuwa limit, 0 zatrzymuje produkcję.
 
-## Zgodność i status
+## Aktualizacja i instalacja
 
-SHA-256 analizowanej biblioteki: `7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4` (katalog GK2 Mod Manager: 1.013.6.4038afd58a, GK2 Fixes). Instalator odmawia instalacji na nieznanej wersji. Potwierdzono statycznie sygnatury w bibliotece; **nie przeprowadzono kompilacji C# ani testu w grze**. To wersja testowa, a nietypowe stanowiska, dokładność globalnego skanowania i współpraca z innymi modami wymagają weryfikacji. W razie problemu prześlij `Install.log` i `BepInEx/LogOutput.log`. Wyłącz mod przez `General.Enabled=false` w konfiguracji lub usuń folder pluginu przy zamkniętej grze. Nie udostępniamy bibliotek gry.
+Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz 0.1.0, przenieś folder BepInEx/plugins/GK2.GlobalStockManager poza BepInEx (np. do mody/_kopie_pluginow/GK2.GlobalStockManager-0.1.0), a następnie zainstaluj 0.1.1 z aktualnego menedżera. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
+
+Można też rozpakować repozytorium do folderu mody i uruchomić Zbuduj-i-zainstaluj.cmd. Lokalna kompilacja, bez pobierania zależności i bez podmiany DLL gry. Wymaga BepInEx 5/HarmonyX. SHA-256 gry: 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4 (1.013.6, GK2 Fixes).
+
+## Status testów
+
+Sygnatury nowych API potwierdzone w dostarczonym Assembly-CSharp.dll. Kod nie został skompilowany ani uruchomiony w Unity w środowisku roboczym. Wersja alpha: należy sprawdzić FPS i zachowanie limitów na kopii zapisu. Diagnostyka: Install.log oraz BepInEx/LogOutput.log. Wyłącz mod przez General.Enabled=false lub usuń folder pluginu przy zamkniętej grze.
