@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace GK2.GlobalStockManager
 {
-    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.4")]
+    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.5")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static Plugin Me;
@@ -31,6 +31,7 @@ namespace GK2.GlobalStockManager
         private ConfigEntry<bool> enabled;
         private ConfigEntry<KeyCode> hotkey;
         private ConfigEntry<float> windowScale;
+        private ConfigEntry<string> panelSortSetting;
         private string configFile;
         private string info = "";
         private string search = "";
@@ -59,6 +60,8 @@ namespace GK2.GlobalStockManager
             enabled = Config.Bind("General", "Enabled", true, "Enable all production caps.");
             hotkey = Config.Bind("General", "OpenKey", KeyCode.F6, "Open/close Global Stock Manager.");
             windowScale = Config.Bind("Panel", "WindowScale", 1.15f, "Preferred F6 window scale; fit to screen automatically.");
+            panelSortSetting = Config.Bind("Panel", "SortOrder", "NameAsc", "F6 sort: NameAsc, NameDesc, AmountDesc, AmountAsc.");
+            panelSort=ValidPanelSort(panelSortSetting.Value)?panelSortSetting.Value:"NameAsc";
             preferredScale=windowScale.Value;
             if(Single.IsNaN(preferredScale)||Single.IsInfinity(preferredScale)||preferredScale<=0f) preferredScale=1.15f;
             configFile = Path.Combine(Paths.ConfigPath, "pl.gk2.globalstockmanager.limits.tsv");
@@ -83,7 +86,7 @@ namespace GK2.GlobalStockManager
                 foreach (string check in checks) { int i=check.IndexOf('.'); if (R.Member(R.Type(check.Substring(0,i)),check.Substring(i+1))==null) throw new MissingMemberException(check); }
                 foreach (var t in targets) t.Apply(harmony);
                 ready = true;
-                Logger.LogInfo("Global Stock Manager 0.1.4: chest-index cache enabled; 8 hook points. F6 opens the panel.");
+                Logger.LogInfo("Global Stock Manager 0.1.5: chest-index cache enabled; 8 hook points. F6 opens the panel.");
             }
             catch (Exception ex)
             {
@@ -455,6 +458,7 @@ namespace GK2.GlobalStockManager
         private float nextPanelStock;
         private const float PanelStockInterval=3f;
         private bool showCatalog;
+        private string panelSort="NameAsc";
         private float preferredScale=1.15f, resizeStartScale;
         private Vector2 resizeStartMouse;
         private int resizeControl;
@@ -491,8 +495,18 @@ namespace GK2.GlobalStockManager
                     Add(next,R.Id(item),item.Count);
                 }
             }
-            // Re-sort the list only when membership changes; quantity text uses the current snapshot.
-            if(!PanelStockReady || next.Count!=panelStock.Count || next.Keys.Any(k=>!panelStock.ContainsKey(k))) panelDirty=true;
+            // A quantity sort must also react to changed counts with unchanged membership.
+            // Compare only the cached UI snapshot, never re-scan chests for sorting.
+            if(!PanelStockReady || next.Count!=panelStock.Count) panelDirty=true;
+            else {
+                bool sortByAmount=QuantitySort;
+                foreach(var e in next) {
+                    long previous;
+                    if(!panelStock.TryGetValue(e.Key,out previous) || (sortByAmount && previous!=e.Value)) {
+                        panelDirty=true; break;
+                    }
+                }
+            }
             panelStock=next; panelStockWorld=scannedWorld; panelStockValid=true;
             nextPanelStock=now+PanelStockInterval;
         }
@@ -681,14 +695,60 @@ namespace GK2.GlobalStockManager
         {
             panelDirty=true; page=0;
         }
+        private static bool ValidPanelSort(string value)
+        {
+            return value=="NameAsc" || value=="NameDesc" || value=="AmountDesc" || value=="AmountAsc";
+        }
+        private bool QuantitySort { get { return panelSort=="AmountDesc" || panelSort=="AmountAsc"; } }
+        private void SetPanelSort(string value)
+        {
+            if(!ValidPanelSort(value) || panelSort==value) return;
+            panelSort=value;
+            // Start at the top after an explicit sort choice, so the extreme value is visible.
+            selectedProduct=null; ResetPanelFilter();
+            try {panelSortSetting.Value=value; Config.Save();}
+            catch(Exception ex) {Warn("Panel sort",ex);}
+        }
+        private void SortPanelItems()
+        {
+            // Build sort keys once per rebuild, not in every comparison or OnGUI event.
+            bool byAmount=QuantitySort;
+            bool descending=panelSort=="AmountDesc";
+            bool reverseName=panelSort=="NameDesc";
+            var amounts=new Dictionary<string,long>(StringComparer.Ordinal);
+            if(byAmount)
+                foreach(string key in panelItems)
+                    if(PanelMeasured(key)) amounts[key]=PanelAmount(key);
+            panelItems.Sort(delegate(string first,string second) {
+                int c;
+                if(byAmount) {
+                    long firstCount, secondCount;
+                    bool firstKnown=amounts.TryGetValue(first,out firstCount);
+                    bool secondKnown=amounts.TryGetValue(second,out secondCount);
+                    // Unknown is not zero; keep it at the bottom in both quantity directions.
+                    if(firstKnown!=secondKnown) return firstKnown?-1:1;
+                    if(firstKnown) {
+                        c=descending?secondCount.CompareTo(firstCount):firstCount.CompareTo(secondCount);
+                        if(c!=0) return c;
+                    }
+                }
+                // No priority for limited items: the selected order applies to every row.
+                // Quantity ties use A-Z; equal names use the ID for a stable order.
+                c=reverseName?StringComparer.CurrentCultureIgnoreCase.Compare(Label(second),Label(first)):
+                    StringComparer.CurrentCultureIgnoreCase.Compare(Label(first),Label(second));
+                return c!=0?c:StringComparer.Ordinal.Compare(first,second);
+            });
+        }
         private void EnsurePanelItems()
         {
             if(!ReferenceEquals(panelWorld,scannedWorld)||!ReferenceEquals(panelBalance,catalogBalance)) {
                 panelWorld=scannedWorld; panelBalance=catalogBalance; selectedProduct=null; ResetPanelFilter();
             }
             float now=Time.realtimeSinceStartup;
-            if(!panelDirty && (!onlyStock||now<nextFilterRefresh)) return;
-            panelDirty=false; nextFilterRefresh=now+1f;
+            // Membership changes invalidate positive-stock filters. Counts invalidate quantity sorts.
+            // If the UI snapshot failed, retry the limited-stock fallback at most every 3 s.
+            if(!panelDirty && (!QuantitySort||PanelStockReady||now<nextFilterRefresh)) return;
+            panelDirty=false; nextFilterRefresh=now+PanelStockInterval;
             var keys=new HashSet<string>(StringComparer.Ordinal);
             if(onlyLimits) {
                 keys.UnionWith(Limits.Keys);
@@ -716,12 +776,7 @@ namespace GK2.GlobalStockManager
                     Label(k).IndexOf(q,StringComparison.CurrentCultureIgnoreCase)<0) continue;
                 panelItems.Add(k);
             }
-            panelItems.Sort(delegate(string first,string second) {
-                int c=Limits.ContainsKey(second).CompareTo(Limits.ContainsKey(first));
-                if(c!=0) return c;
-                c=StringComparer.CurrentCultureIgnoreCase.Compare(Label(first),Label(second));
-                return c!=0?c:StringComparer.Ordinal.Compare(first,second);
-            });
+            SortPanelItems();
             int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
             page=Math.Max(0,Math.Min(page,pages-1));
             int selectedIndex=selectedProduct==null?-1:panelItems.IndexOf(selectedProduct);
@@ -774,7 +829,7 @@ namespace GK2.GlobalStockManager
                 HandlePanelResize();
                 Block(0,0,1024,680,UiBackground); Block(0,0,1024,3,UiGold);
                 Text(22,12,660,34,"GLOBAL STOCK MANAGER",panelTitle,UiText);
-                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.4  •  "+hotkey.Value,panelSmall,UiMuted);
+                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.5  •  "+hotkey.Value,panelSmall,UiMuted);
                 if(Button(708,23,194,35,enabled.Value?"Limity: WŁĄCZONE":"Limity: WYŁĄCZONE",false,enabled.Value)) {
                     enabled.Value=!enabled.Value; Config.Save();
                 }
@@ -813,18 +868,22 @@ namespace GK2.GlobalStockManager
                         onlyStock=!onlyStock; ResetPanelFilter();
                     }
                 } else Text(230,271,176,25,"[x] Tylko w zapasie",panelSmall,UiMuted);
+                if(Button(34,300,90,26,"Ilość ↓",false,panelSort=="AmountDesc")) SetPanelSort("AmountDesc");
+                if(Button(129,300,90,26,"Ilość ↑",false,panelSort=="AmountAsc")) SetPanelSort("AmountAsc");
+                if(Button(224,300,90,26,"A–Z",false,panelSort=="NameAsc")) SetPanelSort("NameAsc");
+                if(Button(319,300,91,26,"Z–A",false,panelSort=="NameDesc")) SetPanelSort("NameDesc");
                 EnsurePanelItems();
                 int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
-                if(Event.current.type==EventType.ScrollWheel && PanelRect(34,300,376,280).Contains(Event.current.mousePosition)) {
+                if(Event.current.type==EventType.ScrollWheel && PanelRect(34,330,376,259).Contains(Event.current.mousePosition)) {
                     if(Event.current.delta.y!=0) SelectPanelPage(page+(Event.current.delta.y>0?1:-1));
                     Event.current.Use();
                 }
                 for(int i=0;i<ListRows;i++) {
                     int index=page*ListRows+i;
                     if(index>=panelItems.Count) break;
-                    DrawProductButton(panelItems[index],300+i*40);
+                    DrawProductButton(panelItems[index],330+i*37);
                 }
-                if(panelItems.Count==0) Text(42,320,360,52,!PanelStockReady&&(onlyStock||(!onlyLimits&&!showCatalog))?"Oczekiwanie na zawartość skrzyń...":"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
+                if(panelItems.Count==0) Text(42,346,360,52,!PanelStockReady&&(onlyStock||(!onlyLimits&&!showCatalog))?"Oczekiwanie na zawartość skrzyń...":"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
                 if(Button(34,590,44,30,"<")&&page>0) SelectPanelPage(page-1);
                 if(Button(366,590,44,30,">")&&page+1<pages) SelectPanelPage(page+1);
                 Text(90,590,262,30,(page+1)+" / "+pages+"  •  "+panelItems.Count+" pozycji",panelText,UiMuted);
@@ -845,11 +904,11 @@ namespace GK2.GlobalStockManager
         private void DrawProductButton(string key,float y)
         {
             bool selected=String.Equals(key,selectedProduct,StringComparison.Ordinal);
-            Rect r=PanelRect(34,y,376,38);
+            Rect r=PanelRect(34,y,376,36);
             Color bg=selected?UiSelected:UiField;
             if(r.Contains(Event.current.mousePosition)) bg=Color.Lerp(bg,Color.white,0.08f);
-            Block(34,y,376,38,bg);
-            if(selected) Block(34,y,3,38,UiGold);
+            Block(34,y,376,36,bg);
+            if(selected) Block(34,y,3,36,UiGold);
             if(GUI.Button(r,GUIContent.none,GUIStyle.none)) {
                 selectedProduct=key; GUI.FocusControl("");
             }

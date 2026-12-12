@@ -34,3 +34,11 @@
 4. Zmień rozmiar okna uchwytem, +/− oraz Reset, przy 1280x720 i 1920x1080. Zamknij i ponownie uruchom grę: rozmiar zachowany, kontrolki dostępne, okno mieści się na ekranie. Sprawdź F6 podczas przeciągania.
 5. Porównaj FPS przy otwartym i zamkniętym F6. Po zamknięciu nie powinien działać pełny licznik UI. Sprawdź limit carrot=50, zużycie i wznowienie produkcji.
 6. Aktualizacja 0.1.3 -> 0.1.4 z menedżera, konfiguracja i limity zachowane. Weryfikacja statyczna kodu; bez kompilacji Unity i pomiaru FPS w środowisku roboczym.
+
+## 0.1.5 – testy sortowania w grze (do wykonania)
+
+1. W skrzyniach umieść 50 marchewek, 184 dynie, 76 cebul i 450 kamieni; nie ustawiaj żadnych limitów. Wszystkie: Ilość ↓ daje 450,184,76,50; Ilość ↑ daje 50,76,184,450. A–Z i Z–A według wyświetlanych nazw.
+2. Ustaw limit na marchewkę i kamień; kolejność nadal wynika z wybranego sortowania, a nie limitów. Przełącz Z limitem, Katalog, Tylko w zapasie i Osobne jakości. W Katalogu brakujące przedmioty o znanym stanie 0 są na początku przy Ilość ↑; nieodczytane stany są na końcu.
+3. Zmień liczbę marchewek bez opróżnienia stosu; przy sortowaniu ilościowym kolejność ma się zmienić w kolejnym cyklu odświeżenia cache (około 3 s) lub po Odśwież. Przy równych stanach kolejność A–Z, następnie ID.
+4. Zmień sortowanie na dalszej stronie: lista wraca na pierwszą stronę. Sprawdź 7 wierszy, przewijanie, zmianę rozmiaru okna i zapis preferencji po ponownym uruchomieniu.
+5. Zamknij F6, porównaj FPS; kontrola produkcji nie korzysta z sortowania ani dodatkowych odczytów skrzyń. Weryfikacja statyczna: niezmienione funkcje produkcji i hooki; bez kompilacji Unity.

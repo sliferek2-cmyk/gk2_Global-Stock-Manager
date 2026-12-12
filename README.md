@@ -1,6 +1,6 @@
 # Global Stock Manager F6 — GK2
 
-**0.1.4 alpha – rzeczywisty zapas w F6 i regulowany rozmiar okna.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
+**0.1.5 alpha – sortowanie zapasów, rzeczywisty stan skrzyń i regulowany rozmiar F6.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
 
 ## Co się zmieniło
 
@@ -15,7 +15,7 @@ Ustaw np. 50 dla marchewki (carrot). Limit oznacza maksymalny zapas **w skrzynia
 
 ## Aktualizacja i instalacja
 
-Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wersję 0.1.0–0.1.3, użyj przycisku Aktualizuj wybrany mod w aktualnym menedżerze; automatycznie zarchiwizuje stary DLL poza BepInEx. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
+Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wersję 0.1.0–0.1.4, użyj przycisku Aktualizuj wybrany mod w aktualnym menedżerze; automatycznie zarchiwizuje stary DLL poza BepInEx. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
 
 Można też rozpakować repozytorium do folderu mody i uruchomić Zbuduj-i-zainstaluj.cmd. Lokalna kompilacja, bez pobierania zależności i bez podmiany DLL gry. Wymaga BepInEx 5/HarmonyX. SHA-256 gry: 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4 (1.013.6, GK2 Fixes).
 
@@ -33,3 +33,7 @@ Po lewej wyszukiwarka, filtry i lista produktów (ustawione limity na początku)
 - Podczas otwartego F6 oddzielny tymczasowy licznik UI sumuje wszystkie bezpośrednie stosy w skrzyniach, co 3 sekundy lub po Odśwież. Nie liczy zawartości zagnieżdżonych toreb, ładunku zombie, ekwipunku gracza ani przedmiotów na ziemi. Po zamknięciu F6 licznik jest zwalniany; mechanizm produkcji dalej liczy tylko limitowane ID. Indeks skrzyń jest wspólny, nie dodano pełnego skanowania świata ani hooków gry. Rozpoznawanie skrzyń według typu Chest pozostaje bez zmian (brak osobnej flagi własności).
 - Przeciągnij prawy dolny róg, użyj − / + albo Reset. Rozmiar okna i czcionek zmienia się proporcjonalnie, w granicach ekranu. Preferowany rozmiar jest zapisany jako Panel.WindowScale w istniejącej konfiguracji BepInEx. Nie trzeba zmieniać ustawień ręcznie.
 - Aktualizacja starszej wersji przez aktualnego GK2 Mod Managera archiwizuje stary DLL poza BepInEx i pozostawia konfigurację. Kod kontroli produkcji i hooki 0.1.3 pozostają bez zmian, z wyjątkiem zachowania indeksu skrzyń podczas otwartego panelu bez aktywnych limitów. Kompilacja C# i test wyglądu/FPS w grze są nadal wymagane.
+
+## F6 0.1.5 – sortowanie produktów
+
+Nad listą produktów znajdują się cztery przyciski: **Ilość ↓** (od największego zapasu), **Ilość ↑** (od najmniejszego zapasu), **A–Z**, **Z–A**. Domyślnie A–Z, wybrana kolejność zapisywana w Panel.SortOrder. Sortowanie obowiązuje we wszystkich trzech zakładkach i z każdym filtrem, bez faworyzowania pozycji z limitem. Porównywana jest aktualna liczba sztuk w skrzyniach, nie ustawiony limit; remisy ilości rozstrzyga nazwa A–Z i ID, nieodczytane ilości są na końcu. Po zmianie sortowania lista wraca na pierwszą stronę. Po zmianie zapasu sortowanie ilościowe aktualizuje się przy zwykłym odświeżaniu cache (co 3 s), bez dodatkowego skanowania. Kod produkcji i jego cache oraz skalowanie okna 0.1.4 pozostają bez zmian. Aktualizacja z 0.1.4 przez aktualny GK2 Mod Manager archiwizuje stary DLL i zachowuje limity. Kompilacja C# i test rozgrywki pozostają do wykonania na Windows.
