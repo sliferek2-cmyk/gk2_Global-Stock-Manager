@@ -5,7 +5,7 @@
 ## Co się zmieniło
 
 - Zapas jest liczony wyłącznie w skrzyniach (definicje gry z interakcją Chest), przez istniejący indeks świata GetWgoDataList. Nie przeglądamy wszystkich obiektów scen.
-- Liczone są tylko produkty z ustawionym limitem oraz warianty jakości objęte wspólnym limitem. Pozostałe produkty pozostają w wyszukiwarce, bez liczników zapasu.
+- Mechanizm kontroli produkcji liczy tylko produkty z ustawionym limitem oraz warianty jakości objęte wspólnym limitem. Od 0.1.4 otwarty panel F6 ma osobny licznik wszystkich rzeczy ze skrzyń.
 - Każda skrzynia ma własną pamięć podręczną. Zdarzenia Inventory.NotifyItemsAdded / NotifyItemsRemoved oznaczają tylko zmienione skrzynie z limitowanym produktem. Zapas jest aktualizowany przed kolejną kontrolą limitu lub odświeżeniem panelu.
 - Indeks skrzyń odświeżamy co 5 sekund, a ich zawartość co 3 sekundy jako zabezpieczenie przed zmianami bez zdarzenia. Nie wykonujemy pełnego skanowania świata po każdej partii.
 - Nie liczymy ekwipunku gracza, bagażu zombie, przedmiotów na ziemi, stanowisk produkcyjnych ani zawartości toreb wewnątrz skrzyń. Nie rozpoznajemy osobnej flagi własności skrzyni: uwzględniamy skrzynie typu Chest dostępne w indeksie zapisanego świata.
@@ -15,7 +15,7 @@ Ustaw np. 50 dla marchewki (carrot). Limit oznacza maksymalny zapas **w skrzynia
 
 ## Aktualizacja i instalacja
 
-Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wcześniejszą wersję, przenieś folder BepInEx/plugins/GK2.GlobalStockManager poza BepInEx (np. do mody/_kopie_pluginow/GK2.GlobalStockManager-kopia), a następnie zainstaluj 0.1.4 z aktualnego menedżera. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
+Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wersję 0.1.0–0.1.3, użyj przycisku Aktualizuj wybrany mod w aktualnym menedżerze; automatycznie zarchiwizuje stary DLL poza BepInEx. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
 
 Można też rozpakować repozytorium do folderu mody i uruchomić Zbuduj-i-zainstaluj.cmd. Lokalna kompilacja, bez pobierania zależności i bez podmiany DLL gry. Wymaga BepInEx 5/HarmonyX. SHA-256 gry: 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4 (1.013.6, GK2 Fixes).
 
@@ -25,7 +25,7 @@ Sygnatury nowych API potwierdzone w dostarczonym Assembly-CSharp.dll. Kod nie zo
 
 ## Interfejs F6 (0.1.3)
 
-Po lewej wyszukiwarka, filtry i lista produktów (ustawione limity na początku); po prawej szczegóły wybranej pozycji: zapas w skrzyniach, limit, pasek zapełnienia oraz edycja. Szybkie wartości 50, 100, 300, 500, 1000 i STOP (0) wpisują liczbę do pola; zatwierdź przyciskiem Zapisz limit. Usuń limit tej pozycji usuwa tylko jej własny limit; wspólny limit jakości może nadal obowiązywać. Filtr Tylko w zapasie korzysta wyłącznie z istniejących liczników. Lista jest buforowana i przeliczana po zmianie filtrów (przy filtrze zapasu okresowo co sekundę). Panel skaluje się do rozmiaru ekranu. Nie dodano skanowania świata ani żadnych nowych hooków gry. Kod produkcji i cache 0.1.1 pozostał niezmieniony. Zastosowano numer 0.1.3, aby odróżnić wydanie od wcześniejszej nieoficjalnej paczki 0.1.2 opartej na 0.1.0. Nie instaluj tamtej paczki. Nowy panel wymaga kompilacji i testu Unity na Windows.
+Po lewej wyszukiwarka, filtry i lista produktów (ustawione limity na początku); po prawej szczegóły wybranej pozycji: zapas w skrzyniach, limit, pasek zapełnienia oraz edycja. Szybkie wartości 50, 100, 300, 500, 1000 i STOP (0) wpisują liczbę do pola; zatwierdź przyciskiem Zapisz limit. Usuń limit tej pozycji usuwa tylko jej własny limit; wspólny limit jakości może nadal obowiązywać. Filtr Tylko w zapasie korzysta teraz z pełnego tymczasowego zapasu skrzyń, niezależnie od limitów. Lista jest buforowana i przeliczana po zmianie filtrów (przy filtrze zapasu okresowo co sekundę). Panel skaluje się do rozmiaru ekranu. Nie dodano skanowania świata ani żadnych nowych hooków gry. Kod produkcji i cache 0.1.1 pozostał niezmieniony. Zastosowano numer 0.1.3, aby odróżnić wydanie od wcześniejszej nieoficjalnej paczki 0.1.2 opartej na 0.1.0. Nie instaluj tamtej paczki. Nowy panel wymaga kompilacji i testu Unity na Windows.
 
 ## F6 0.1.4 – wszystkie posiadane produkty i rozmiar okna
 

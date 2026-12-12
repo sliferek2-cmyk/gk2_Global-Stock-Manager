@@ -487,7 +487,7 @@ namespace GK2.GlobalStockManager
                 Item root=inv.Data;
                 if(root==null || root.Inventory==null) continue;
                 foreach(Item item in root.Inventory) {
-                    if(item==null) continue;
+                    if(item==null || item.IsEmpty) continue;
                     Add(next,R.Id(item),item.Count);
                 }
             }
@@ -711,7 +711,7 @@ namespace GK2.GlobalStockManager
             string q=search.Trim();
             panelItems.Clear();
             foreach(string k in keys) {
-                if((onlyStock || (!onlyLimits&&!showCatalog)) && (!PanelMeasured(k)||PanelAmount(k)<=0)) continue;
+                if((onlyStock || (!onlyLimits&&!showCatalog)) && (!PanelStockReady||PanelAmount(k)<=0)) continue;
                 if(q.Length>0 && k.IndexOf(q,StringComparison.OrdinalIgnoreCase)<0 &&
                     Label(k).IndexOf(q,StringComparison.CurrentCultureIgnoreCase)<0) continue;
                 panelItems.Add(k);
@@ -812,7 +812,7 @@ namespace GK2.GlobalStockManager
                     if(Button(226,271,184,25,(onlyStock?"[x] ":"[ ] ")+"Tylko w zapasie")) {
                         onlyStock=!onlyStock; ResetPanelFilter();
                     }
-                } else Text(230,271,176,25,"Tylko posiadane",panelSmall,UiMuted);
+                } else Text(230,271,176,25,"[x] Tylko w zapasie",panelSmall,UiMuted);
                 EnsurePanelItems();
                 int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
                 if(Event.current.type==EventType.ScrollWheel && PanelRect(34,300,376,280).Contains(Event.current.mousePosition)) {
@@ -824,7 +824,7 @@ namespace GK2.GlobalStockManager
                     if(index>=panelItems.Count) break;
                     DrawProductButton(panelItems[index],300+i*40);
                 }
-                if(panelItems.Count==0) Text(42,320,360,52,!PanelStockReady&&!onlyLimits&&!showCatalog?"Oczekiwanie na zawartość skrzyń...":"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
+                if(panelItems.Count==0) Text(42,320,360,52,!PanelStockReady&&(onlyStock||(!onlyLimits&&!showCatalog))?"Oczekiwanie na zawartość skrzyń...":"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
                 if(Button(34,590,44,30,"<")&&page>0) SelectPanelPage(page-1);
                 if(Button(366,590,44,30,">")&&page+1<pages) SelectPanelPage(page+1);
                 Text(90,590,262,30,(page+1)+" / "+pages+"  •  "+panelItems.Count+" pozycji",panelText,UiMuted);
@@ -890,12 +890,12 @@ namespace GK2.GlobalStockManager
             }
             string note;
             if(effective!=null && !String.Equals(effective,key,StringComparison.Ordinal))
-                note="Obowiązuje też wspólny limit grupy: "+(IsMeasured(effective)?Amount(effective).ToString():"—")+" / "+Limits[effective]+".";
+                note="Obowiązuje też wspólny limit grupy: "+(PanelMeasured(effective)?PanelAmount(effective).ToString():"—")+" / "+Limits[effective]+".";
             else if(own&&!measured) note="Zapas zostanie przeliczony przy następnej aktualizacji cache.";
             else if(own) note="Pozostało miejsca do limitu: "+Math.Max(0L,(long)cap-count)+" szt.";
             else note="Zapas jest widoczny w F6; produkcja nie ma osobnego limitu.";
             if(own && GroupKey(key)!=null && !String.Equals(GroupKey(key),key,StringComparison.Ordinal) && Limits.ContainsKey(GroupKey(key)))
-                note="Obowiązuje również limit grupy jakości: "+(IsMeasured(GroupKey(key))?Amount(GroupKey(key)).ToString():"—")+" / "+Limits[GroupKey(key)]+".";
+                note="Obowiązuje również limit grupy jakości: "+(PanelMeasured(GroupKey(key))?PanelAmount(GroupKey(key)).ToString():"—")+" / "+Limits[GroupKey(key)]+".";
             Text(450,366,534,32,note,panelWrap,UiMuted);
             Text(450,401,534,24,"Maksymalny zapas",panelHeading,UiText);
             string draft;
