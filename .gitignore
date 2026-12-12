@@ -1,0 +1,6 @@
+*.dll
+*.pdb
+*.log
+*.bak
+bin/
+obj/
