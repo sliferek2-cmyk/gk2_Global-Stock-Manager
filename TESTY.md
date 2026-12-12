@@ -16,3 +16,12 @@
 5. Zbuduj i zdemontuj skrzynię; indeks ma się odświeżyć w ciągu 5 s przy aktywnej kontroli/panelu.
 6. Zmień limit na grupę jakości, usuń limit (-1), ustaw 0, przełącz zapis i sprawdź zachowanie ręcznej produkcji.
 7. Kontroluj LogOutput.log. Brak kompilacji i testów Unity w środowisku roboczym; nie deklarujemy zmierzonej poprawy FPS.
+
+## Testy nowego panelu F6 0.1.3 (do wykonania w grze)
+
+1. Otwórz i zamknij F6, sprawdź rozdzielczości 1280x720 oraz 1920x1080 i możliwość wyboru produktu.
+2. Wyszukaj carrot; wybierz produkt; sprawdź zachowany limit, liczbę skrzyń i zapas. Szybka wartość nie zapisuje się bez Zapisz limit.
+3. Przełącz Wszystkie/Z limitem, osobne jakości, Tylko w zapasie; sprawdź pustą listę i strony.
+4. Zapisz limit 50, STOP (0), następnie usuń limit. Włącz i wyłącz limity globalne. Sprawdź zapis po ponownym uruchomieniu.
+5. Zweryfikuj, że limit grupy jakości nadal działa i że produkty bez monitorowanego zapasu mają znak — zamiast fałszywego zera.
+6. Porównaj FPS przy zamkniętym i otwartym F6. Nie przeprowadzono kompilacji ani testu renderowania Unity; zachowano funkcje kontroli produkcji i cache 0.1.1.

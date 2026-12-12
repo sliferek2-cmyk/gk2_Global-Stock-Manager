@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace GK2.GlobalStockManager
 {
-    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.1")]
+    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.3")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static Plugin Me;
@@ -79,7 +79,7 @@ namespace GK2.GlobalStockManager
                 foreach (string check in checks) { int i=check.IndexOf('.'); if (R.Member(R.Type(check.Substring(0,i)),check.Substring(i+1))==null) throw new MissingMemberException(check); }
                 foreach (var t in targets) t.Apply(harmony);
                 ready = true;
-                Logger.LogInfo("Global Stock Manager 0.1.1: chest-index cache enabled; 8 hook points. F6 opens the panel.");
+                Logger.LogInfo("Global Stock Manager 0.1.3: chest-index cache enabled; 8 hook points. F6 opens the panel.");
             }
             catch (Exception ex)
             {
@@ -436,10 +436,34 @@ namespace GK2.GlobalStockManager
                 return R.Bool(R.Get(R.Get(current,name),"wasPressedThisFrame"));
             } catch { return false; }
         }
+        // Two-pane F6 UI; production/cache paths above are unchanged.
+        private readonly List<string> panelItems = new List<string>();
+        private string selectedProduct;
+        private object panelWorld, panelBalance;
+        private bool panelDirty = true;
+        private float nextFilterRefresh, panelScale = 1f, styleScale;
+        private GUISkin panelSkin;
+        private GUIStyle panelTitle, panelHeading, panelText, panelSmall, panelNumber, panelRight, panelSmallRight,
+            panelButton, panelInput, panelWrap;
+        private static readonly Color UiBackground = new Color(0.055f,0.085f,0.105f,1f);
+        private static readonly Color UiSurface = new Color(0.095f,0.135f,0.16f,1f);
+        private static readonly Color UiField = new Color(0.055f,0.085f,0.105f,1f);
+        private static readonly Color UiLine = new Color(0.19f,0.25f,0.28f,1f);
+        private static readonly Color UiText = new Color(0.93f,0.95f,0.95f,1f);
+        private static readonly Color UiMuted = new Color(0.65f,0.73f,0.76f,1f);
+        private static readonly Color UiGold = new Color(0.89f,0.72f,0.43f,1f);
+        private static readonly Color UiGreen = new Color(0.43f,0.83f,0.62f,1f);
+        private static readonly Color UiAmber = new Color(1f,0.67f,0.36f,1f);
+        private static readonly Color UiSelected = new Color(0.16f,0.24f,0.25f,1f);
+        private const int ListRows = 7;
+
         private void Update()
         {
             try {
-                if(KeyPressed()) { open=!open; if(open) { page=0; Scan(true); } }
+                if(KeyPressed()) {
+                    open=!open;
+                    if(open) { page=0; panelDirty=true; Scan(true); }
+                }
                 if(open) Scan(false);
             } catch(Exception ex) { Warn("Update",ex); stockValid=false; }
         }
@@ -447,60 +471,290 @@ namespace GK2.GlobalStockManager
         {
             if(!open) return;
             try {
-                float w=Math.Min(1000f,Screen.width-32f), h=Math.Min(740f,Screen.height-32f);
-                if(w<300 || h<200) return;
-                GUI.Window(0x474B32,new Rect((Screen.width-w)/2f,(Screen.height-h)/2f,w,h),DrawWindow,"Global Stock Manager | F6 | v0.1.1");
+                panelScale=Math.Min(1.15f,Math.Min((Screen.width-24f)/1024f,(Screen.height-24f)/680f));
+                if(panelScale<0.45f) return;
+                EnsurePanelStyles();
+                float w=1024f*panelScale, h=680f*panelScale;
+                GUI.Window(0x474B32,new Rect((Screen.width-w)/2f,(Screen.height-h)/2f,w,h),
+                    DrawWindow,"",GUIStyle.none);
             } catch(Exception ex) { Warn("GUI",ex); open=false; }
+        }
+        private int FontPixels(int size) { return Math.Max(9,Mathf.RoundToInt(size*panelScale)); }
+        private GUIStyle TextStyle(int size,bool bold,TextAnchor anchor)
+        {
+            GUIStyle s=new GUIStyle(GUI.skin.label);
+            s.fontSize=FontPixels(size); s.fontStyle=bold?FontStyle.Bold:FontStyle.Normal;
+            s.alignment=anchor; s.clipping=TextClipping.Clip; s.wordWrap=false;
+            s.padding=new RectOffset(0,0,0,0);
+            s.normal.textColor=Color.white;
+            return s;
+        }
+        private void EnsurePanelStyles()
+        {
+            if(panelTitle!=null && ReferenceEquals(panelSkin,GUI.skin) && Math.Abs(styleScale-panelScale)<0.001f) return;
+            panelSkin=GUI.skin; styleScale=panelScale;
+            panelTitle=TextStyle(25,true,TextAnchor.MiddleLeft);
+            panelHeading=TextStyle(18,true,TextAnchor.MiddleLeft);
+            panelText=TextStyle(15,false,TextAnchor.MiddleLeft);
+            panelSmall=TextStyle(12,false,TextAnchor.MiddleLeft);
+            panelNumber=TextStyle(29,true,TextAnchor.MiddleLeft);
+            panelRight=TextStyle(15,true,TextAnchor.MiddleRight);
+            panelSmallRight=TextStyle(12,false,TextAnchor.MiddleRight);
+            panelButton=TextStyle(14,true,TextAnchor.MiddleCenter);
+            panelWrap=TextStyle(13,false,TextAnchor.UpperLeft); panelWrap.wordWrap=true;
+            panelInput=new GUIStyle(GUI.skin.textField);
+            panelInput.fontSize=FontPixels(16); panelInput.alignment=TextAnchor.MiddleLeft;
+            int pad=Math.Max(4,Mathf.RoundToInt(9*panelScale));
+            panelInput.padding=new RectOffset(pad,pad,0,0);
+            foreach(GUIStyleState state in new[]{panelInput.normal,panelInput.hover,panelInput.active,panelInput.focused,
+                panelInput.onNormal,panelInput.onHover,panelInput.onActive,panelInput.onFocused}) {
+                state.background=null; state.textColor=UiText;
+            }
+        }
+        private Rect PanelRect(float x,float y,float w,float h)
+        { return new Rect(x*panelScale,y*panelScale,w*panelScale,h*panelScale); }
+        private static void Fill(Rect r,Color color)
+        {
+            if(Event.current.type!=EventType.Repaint) return;
+            Color previous=GUI.color;
+            GUI.color=color; GUI.DrawTexture(r,Texture2D.whiteTexture); GUI.color=previous;
+        }
+        private void Block(float x,float y,float w,float h,Color color) { Fill(PanelRect(x,y,w,h),color); }
+        private void Frame(float x,float y,float w,float h,Color color)
+        {
+            Block(x,y,w,h,UiLine); Block(x+1,y+1,w-2,h-2,color);
+        }
+        private void Text(float x,float y,float w,float h,string value,GUIStyle style,Color color)
+        {
+            Color previous=GUI.contentColor; GUI.contentColor=color;
+            GUI.Label(PanelRect(x,y,w,h),value??"",style); GUI.contentColor=previous;
+        }
+        private bool Button(float x,float y,float w,float h,string value,bool accent=false,bool selected=false)
+        {
+            Rect r=PanelRect(x,y,w,h);
+            Color bg=accent?UiGold:(selected?UiSelected:UiSurface);
+            if(GUI.enabled && r.Contains(Event.current.mousePosition)) bg=Color.Lerp(bg,Color.white,0.12f);
+            Frame(x,y,w,h,bg);
+            if(selected && !accent) Block(x,y,3,h,UiGold);
+            bool clicked=GUI.Button(r,GUIContent.none,GUIStyle.none);
+            Text(x+4,y,w-8,h,value,panelButton,accent?UiBackground:UiText);
+            return clicked;
+        }
+        private string Field(float x,float y,float w,float h,string value,string control,int maxLength)
+        {
+            Frame(x,y,w,h,UiField);
+            if(GUI.GetNameOfFocusedControl()==control) Block(x+1,y+h-2,w-2,1,UiGold);
+            GUI.SetNextControlName(control);
+            return GUI.TextField(PanelRect(x+2,y+2,w-4,h-4),value??"",maxLength,panelInput);
+        }
+        private void Metric(float x,string label,string value,Color color)
+        {
+            Frame(x,76,320,64,UiSurface);
+            Text(x+14,81,292,20,label,panelSmall,UiMuted);
+            Text(x+14,100,292,34,value,panelNumber,color);
+        }
+        private void ResetPanelFilter()
+        {
+            panelDirty=true; page=0;
+        }
+        private void EnsurePanelItems()
+        {
+            if(!ReferenceEquals(panelWorld,scannedWorld)||!ReferenceEquals(panelBalance,catalogBalance)) {
+                panelWorld=scannedWorld; panelBalance=catalogBalance; selectedProduct=null; ResetPanelFilter();
+            }
+            float now=Time.realtimeSinceStartup;
+            if(!panelDirty && (!onlyStock||now<nextFilterRefresh)) return;
+            panelDirty=false; nextFilterRefresh=now+1f;
+            var keys=new HashSet<string>(StringComparer.Ordinal);
+            if(!onlyLimits) {
+                keys.UnionWith(Groups.Keys);
+                foreach(string k in Definitions.Keys)
+                    if(showVariants||!GroupFor.ContainsKey(k)||Limits.ContainsKey(k)) keys.Add(k);
+            }
+            keys.UnionWith(Limits.Keys);
+            string q=search.Trim();
+            panelItems.Clear();
+            foreach(string k in keys) {
+                if(onlyStock && (!IsMeasured(k)||Amount(k)<=0)) continue;
+                if(q.Length>0 && k.IndexOf(q,StringComparison.OrdinalIgnoreCase)<0 &&
+                    Label(k).IndexOf(q,StringComparison.CurrentCultureIgnoreCase)<0) continue;
+                panelItems.Add(k);
+            }
+            panelItems.Sort(delegate(string first,string second) {
+                int c=Limits.ContainsKey(second).CompareTo(Limits.ContainsKey(first));
+                if(c!=0) return c;
+                c=StringComparer.CurrentCultureIgnoreCase.Compare(Label(first),Label(second));
+                return c!=0?c:StringComparer.Ordinal.Compare(first,second);
+            });
+            int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
+            page=Math.Max(0,Math.Min(page,pages-1));
+            if(selectedProduct==null || !panelItems.Contains(selectedProduct)) {
+                selectedProduct=panelItems.Count==0?null:panelItems[page*ListRows];
+            }
+        }
+        private string EffectiveLimitKey(string key)
+        {
+            if(Limits.ContainsKey(key)) return key;
+            string group=GroupKey(key);
+            return group!=null && Limits.ContainsKey(group)?group:null;
+        }
+        private string StatusFor(string key,out Color color)
+        {
+            color=UiMuted;
+            if(!ready) {color=UiAmber; return "Błąd zgodności";}
+            if(!enabled.Value) return "Wyłączone";
+            string effective=EffectiveLimitKey(key);
+            if(effective==null) return "Bez limitu";
+            if(!IsMeasured(effective)) return "Oczekiwanie na dane";
+            bool stopped=Amount(effective)>=Limits[effective];
+            color=stopped?UiAmber:UiGreen;
+            return stopped?"Limit osiągnięty":"Poniżej limitu";
         }
         private void DrawWindow(int id)
         {
-            GUILayout.BeginHorizontal();
-            bool en=GUILayout.Toggle(enabled.Value," Limity aktywne"); if(en!=enabled.Value) { enabled.Value=en; Config.Save(); }
-            GUILayout.FlexibleSpace(); if(GUILayout.Button("Odśwież",GUILayout.Width(90))) Scan(true);
-            if(GUILayout.Button("Zamknij",GUILayout.Width(90))) open=false;
-            GUILayout.EndHorizontal();
-            if(!ready) GUILayout.Label("Błąd zgodności: modyfikacja nie kontroluje produkcji.");
-            if(!stockValid) { GUILayout.Label("Wczytaj zapis gry jednoosobowej, aby zobaczyć produkty i zapasy."); GUILayout.Label(info); return; }
-            GUILayout.Label("Skrzynie: "+chestStock.Count+" | Liczone ID: "+trackedItems.Count+" | Limity: "+Limits.Count+" | -1 = bez limitu; 0 = STOP");
-            GUILayout.Label("Tylko skrzynie i produkty z limitem. Brak zapasu dla pozostałych (—). Nie liczymy transportu, stanowisk ani ekwipunku.");
-            GUILayout.BeginHorizontal(); GUILayout.Label("Szukaj:",GUILayout.Width(50));
-            string s=GUILayout.TextField(search); if(s!=search) { search=s; page=0; scroll=Vector2.zero; }
-            bool l=GUILayout.Toggle(onlyLimits," Tylko limity"); if(l!=onlyLimits) { onlyLimits=l; page=0; }
-            bool st=GUILayout.Toggle(onlyStock," Tylko w zapasie"); if(st!=onlyStock) { onlyStock=st; page=0; }
-            bool v=GUILayout.Toggle(showVariants," Osobne jakości"); if(v!=showVariants) { showVariants=v; page=0; }
-            GUILayout.EndHorizontal();
-            var keys=new HashSet<string>(Groups.Keys,StringComparer.Ordinal);
-            foreach(string k in Definitions.Keys) if(showVariants||!GroupFor.ContainsKey(k)||Limits.ContainsKey(k)) keys.Add(k);
-            foreach(string k in Limits.Keys) keys.Add(k);
-            string query=search.Trim();
-            var filtered=keys.Where(k=>(!onlyLimits||Limits.ContainsKey(k))&&(!onlyStock||(IsMeasured(k)&&Amount(k)>0))&&(query.Length==0||k.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0||Label(k).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0)).OrderBy(k=>Label(k),StringComparer.CurrentCultureIgnoreCase).ThenBy(k=>k,StringComparer.Ordinal).ToList();
-            int pages=Math.Max(1,(filtered.Count+PageSize-1)/PageSize); page=Math.Min(page,pages-1);
-            GUILayout.BeginHorizontal(); if(GUILayout.Button("<",GUILayout.Width(40))&&page>0){page--;scroll=Vector2.zero;}
-            GUILayout.Label("Strona "+(page+1)+" / "+pages+" ("+filtered.Count+")"); GUILayout.FlexibleSpace();
-            if(GUILayout.Button(">",GUILayout.Width(40))&&page+1<pages){page++;scroll=Vector2.zero;} GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal(); GUILayout.Label("Produkt / identyfikator",GUILayout.MinWidth(240)); GUILayout.Label("Zapas",GUILayout.Width(75)); GUILayout.Label("Limit",GUILayout.Width(70)); GUILayout.Label("Stan",GUILayout.Width(100)); GUILayout.Space(124); GUILayout.EndHorizontal();
-            scroll=GUILayout.BeginScrollView(scroll);
-            foreach(string key in filtered.Skip(page*PageSize).Take(PageSize)) DrawRow(key);
-            GUILayout.EndScrollView();
-            GUILayout.Label("STOP = osiągnięty limit. Pełna partia może czekać, gdy nie mieści się w limicie.");
-            GUILayout.Label(info);
+            Color previousColor=GUI.color, previousContent=GUI.contentColor;
+            bool previousEnabled=GUI.enabled;
+            try {
+                GUI.color=Color.white; GUI.contentColor=Color.white;
+                Block(0,0,1024,680,UiBackground); Block(0,0,1024,3,UiGold);
+                Text(22,12,660,34,"GLOBAL STOCK MANAGER",panelTitle,UiText);
+                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.3  •  "+hotkey.Value,panelSmall,UiMuted);
+                if(Button(708,23,194,35,enabled.Value?"Limity: WŁĄCZONE":"Limity: WYŁĄCZONE",false,enabled.Value)) {
+                    enabled.Value=!enabled.Value; Config.Save();
+                }
+                if(Button(914,23,88,35,"Zamknij")) { open=false; return; }
+                int reached=0;
+                if(stockValid && ready && enabled.Value)
+                    foreach(var e in Limits) if(IsMeasured(e.Key)&&Amount(e.Key)>=e.Value) reached++;
+                Metric(22,"USTAWIONE LIMITY",Limits.Count.ToString(),UiGold);
+                Metric(352,"OSIĄGNIĘTY LIMIT",stockValid&&ready?reached.ToString():"—",UiAmber);
+                Metric(682,"SKRZYNIE W CACHE",stockValid?chestStock.Count.ToString():"—",UiText);
+                if(!ready||!stockValid) {
+                    Frame(22,154,980,460,UiSurface);
+                    Text(40,175,944,34,!ready?"Mod nie kontroluje produkcji":"Wczytaj zapis gry jednoosobowej",panelHeading,UiAmber);
+                    Text(40,218,944,70,!ready?"Sprawdź BepInEx/LogOutput.log. Nie można potwierdzić zgodności moda z grą.":"Po wczytaniu świata wyświetlą się produkty i zapisane limity.",panelWrap,UiMuted);
+                    Text(40,290,944,50,info,panelWrap,UiText);
+                    if(Button(40,365,160,36,"Odśwież dane")) { Scan(true); panelDirty=true; }
+                    return;
+                }
+                Frame(22,154,400,478,UiSurface);
+                Frame(432,154,570,478,UiSurface);
+                Text(34,164,376,25,"Produkty",panelHeading,UiText);
+                string newSearch=Field(34,195,320,34,search,"gsm_search",100);
+                if(newSearch!=search) {search=newSearch;ResetPanelFilter();}
+                if(Button(360,195,50,34,"Wyczyść")) {search="";ResetPanelFilter();}
+                if(Button(34,236,184,30,"Wszystkie",false,!onlyLimits)&&onlyLimits) {onlyLimits=false;ResetPanelFilter();}
+                if(Button(226,236,184,30,"Z limitem",false,onlyLimits)&&!onlyLimits) {onlyLimits=true;ResetPanelFilter();}
+                if(Button(34,271,184,25,(showVariants?"[x] ":"[ ] ")+"Osobne jakości")) {
+                    showVariants=!showVariants; ResetPanelFilter();
+                }
+                if(Button(226,271,184,25,(onlyStock?"[x] ":"[ ] ")+"Tylko w zapasie")) {
+                    onlyStock=!onlyStock; ResetPanelFilter();
+                }
+                EnsurePanelItems();
+                int pages=Math.Max(1,(panelItems.Count+ListRows-1)/ListRows);
+                for(int i=0;i<ListRows;i++) {
+                    int index=page*ListRows+i;
+                    if(index>=panelItems.Count) break;
+                    DrawProductButton(panelItems[index],300+i*40);
+                }
+                if(panelItems.Count==0) Text(42,320,360,52,"Brak produktów dla wybranego filtra.",panelWrap,UiMuted);
+                if(Button(34,590,44,30,"<")&&page>0) page--;
+                if(Button(366,590,44,30,">")&&page+1<pages) page++;
+                Text(90,590,262,30,(page+1)+" / "+pages+"  •  "+panelItems.Count+" pozycji",panelText,UiMuted);
+                DrawProductDetails();
+                Text(23,639,755,18,"Cache skrzyń  •  Liczone ID: "+trackedItems.Count+"  •  Bez transportu i ekwipunku",panelSmall,UiMuted);
+                Text(23,657,755,18,String.IsNullOrEmpty(info)?"Pełna partia może czekać, jeśli nie mieści się w limicie.":info,panelSmall,UiMuted);
+                if(Button(826,641,176,29,"Odśwież dane")) {Scan(true); panelDirty=true;}
+            } finally { GUI.color=previousColor; GUI.contentColor=previousContent; GUI.enabled=previousEnabled; }
         }
-        private void DrawRow(string key)
+        private void DrawProductButton(string key,float y)
         {
-            int cap; bool has=Limits.TryGetValue(key,out cap); long count=Amount(key);
-            string draft; if(!drafts.TryGetValue(key,out draft)) draft=has?cap.ToString():"-1";
-            GUILayout.BeginHorizontal(GUI.skin.box);
-            GUILayout.BeginVertical(GUILayout.MinWidth(220)); GUILayout.Label(Label(key)); GUILayout.Label(key); GUILayout.EndVertical();
-            GUILayout.Label(IsMeasured(key)?count.ToString():"—",GUILayout.Width(75));
-            draft=GUILayout.TextField(draft,12,GUILayout.Width(70)); drafts[key]=draft;
-            Color old=GUI.contentColor;
-            if(!enabled.Value || !has) GUI.contentColor=Color.gray; else if(count>=cap) GUI.contentColor=new Color(1f,0.65f,0.25f); else GUI.contentColor=new Color(0.55f,1f,0.6f);
-            GUILayout.Label(!enabled.Value?"WYŁ":!has?"Bez limitu":count>=cap?"STOP":"PRACA",GUILayout.Width(100)); GUI.contentColor=old;
-            if(GUILayout.Button("Ustaw",GUILayout.Width(58))) {
-                int n; if(Int32.TryParse(draft,out n)&&n>=-1) { if(n==-1) Limits.Remove(key); else Limits[key]=n; drafts.Remove(key); SaveLimits(); } else info="Wpisz liczbę całkowitą >= -1.";
+            bool selected=String.Equals(key,selectedProduct,StringComparison.Ordinal);
+            Rect r=PanelRect(34,y,376,38);
+            Color bg=selected?UiSelected:UiField;
+            if(r.Contains(Event.current.mousePosition)) bg=Color.Lerp(bg,Color.white,0.08f);
+            Block(34,y,376,38,bg);
+            if(selected) Block(34,y,3,38,UiGold);
+            if(GUI.Button(r,GUIContent.none,GUIStyle.none)) {
+                selectedProduct=key; GUI.FocusControl("");
             }
-            if(GUILayout.Button("Wyłącz",GUILayout.Width(62))) { Limits.Remove(key); drafts.Remove(key); SaveLimits(); }
-            GUILayout.EndHorizontal();
+            Color stateColor; string state=StatusFor(key,out stateColor);
+            string measured=IsMeasured(key)?Amount(key).ToString():"—";
+            int cap; bool own=Limits.TryGetValue(key,out cap);
+            string summary=own?measured+" / "+cap:measured;
+            Text(44,y+2,235,20,Label(key),panelText,UiText);
+            Text(44,y+21,235,15,key,panelSmall,UiMuted);
+            Text(283,y+1,117,20,summary,panelRight,UiText);
+            Text(282,y+20,118,15,state,panelSmallRight,stateColor);
+        }
+        private void DrawProductDetails()
+        {
+            string key=selectedProduct;
+            if(key==null) {
+                Text(450,169,534,32,"Wybierz produkt",panelHeading,UiText);
+                Text(450,215,534,60,"Znajdź produkt po nazwie lub ID, aby ustawić maksymalny zapas w skrzyniach.",panelWrap,UiMuted);
+                return;
+            }
+            int cap; bool own=Limits.TryGetValue(key,out cap);
+            bool measured=IsMeasured(key);
+            long count=measured?Amount(key):0;
+            string effective=EffectiveLimitKey(key);
+            Color stateColor; string state=StatusFor(key,out stateColor);
+            Text(450,163,534,30,Label(key),panelHeading,UiText);
+            Text(450,194,534,20,key,panelSmall,UiMuted);
+            Text(450,221,534,26,state,panelHeading,stateColor);
+            Frame(450,255,262,83,UiField); Frame(722,255,262,83,UiField);
+            Text(462,263,238,20,"ZAPAS W SKRZYNIACH",panelSmall,UiMuted);
+            Text(462,286,238,44,measured?count.ToString():"—",panelNumber,UiText);
+            Text(734,263,238,20,"LIMIT TEJ POZYCJI",panelSmall,UiMuted);
+            Text(734,286,238,44,own?cap.ToString():"Bez limitu",panelHeading,UiGold);
+            Block(450,351,534,8,UiLine);
+            if(own&&measured) {
+                float ratio=cap==0?1f:Mathf.Clamp01((float)count/cap);
+                if(ratio>0) Block(450,351,534*ratio,8,count>=cap?UiAmber:UiGreen);
+            }
+            string note;
+            if(effective!=null && !String.Equals(effective,key,StringComparison.Ordinal))
+                note="Obowiązuje też wspólny limit grupy: "+(IsMeasured(effective)?Amount(effective).ToString():"—")+" / "+Limits[effective]+".";
+            else if(own&&!measured) note="Zapas zostanie przeliczony przy następnej aktualizacji cache.";
+            else if(own) note="Pozostało miejsca do limitu: "+Math.Max(0L,(long)cap-count)+" szt.";
+            else note="Bez ustawionego limitu produkt nie jest osobno monitorowany.";
+            if(own && GroupKey(key)!=null && !String.Equals(GroupKey(key),key,StringComparison.Ordinal) && Limits.ContainsKey(GroupKey(key)))
+                note="Obowiązuje również limit grupy jakości: "+Limits[GroupKey(key)]+".";
+            Text(450,366,534,32,note,panelWrap,UiMuted);
+            Text(450,401,534,24,"Maksymalny zapas",panelHeading,UiText);
+            string draft;
+            if(!drafts.TryGetValue(key,out draft)) draft=own?cap.ToString():"";
+            string edited=Field(450,430,330,38,draft,"gsm_limit",12);
+            if(edited!=draft) {draft=edited; drafts[key]=draft;}
+            if(Button(792,430,192,38,"Zapisz limit",true)) {
+                int n;
+                if(Int32.TryParse(draft,out n)&&n>=-1) CommitPanelLimit(key,n);
+                else info="Wpisz liczbę całkowitą od 0 do 2147483647 (lub -1).";
+            }
+            Text(450,479,534,22,"Szybkie wartości  •  następnie kliknij Zapisz limit",panelSmall,UiMuted);
+            int[] presets={50,100,300,500,1000,0};
+            for(int i=0;i<presets.Length;i++) {
+                int n=presets[i];
+                if(Button(450+(i%3)*182,504+(i/3)*36,170,31,n==0?"STOP (0)":n.ToString())) {
+                    drafts[key]=n.ToString();
+                }
+            }
+            if(Button(450,586,534,32,"Usuń limit tej pozycji")) CommitPanelLimit(key,-1);
+        }
+        private void CommitPanelLimit(string key,int cap)
+        {
+            int old; bool had=Limits.TryGetValue(key,out old);
+            if(cap<0) {
+                if(!had) { drafts.Remove(key); info="Ta pozycja nie ma osobnego limitu."; return; }
+                Limits.Remove(key);
+            } else {
+                if(had&&old==cap) {drafts.Remove(key);info="Limit bez zmian.";return;}
+                Limits[key]=cap;
+            }
+            drafts.Remove(key);
+            SaveLimits(); panelDirty=true;
         }
     }
 

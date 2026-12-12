@@ -1,6 +1,6 @@
 # Global Stock Manager F6 — GK2
 
-**0.1.1 alpha – optymalizacja zapasów.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
+**0.1.3 alpha – dwupanelowy interfejs F6 na zoptymalizowanym silniku 0.1.1.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
 
 ## Co się zmieniło
 
@@ -15,10 +15,14 @@ Ustaw np. 50 dla marchewki (carrot). Limit oznacza maksymalny zapas **w skrzynia
 
 ## Aktualizacja i instalacja
 
-Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz 0.1.0, przenieś folder BepInEx/plugins/GK2.GlobalStockManager poza BepInEx (np. do mody/_kopie_pluginow/GK2.GlobalStockManager-0.1.0), a następnie zainstaluj 0.1.1 z aktualnego menedżera. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
+Użyj [GK2 Mod Manager](https://github.com/sliferek2-cmyk/gk2_GK2-Mod-Manager). Zamknij grę i GOG Galaxy. Zachowaj kopię zapisów. Jeśli masz wcześniejszą wersję, przenieś folder BepInEx/plugins/GK2.GlobalStockManager poza BepInEx (np. do mody/_kopie_pluginow/GK2.GlobalStockManager-kopia), a następnie zainstaluj 0.1.3 z aktualnego menedżera. Nie usuwaj konfiguracji w BepInEx/config, w tym pliku pl.gk2.globalstockmanager.limits.tsv: zachowuje limity. Nie zostawiaj obu DLL w BepInEx.
 
 Można też rozpakować repozytorium do folderu mody i uruchomić Zbuduj-i-zainstaluj.cmd. Lokalna kompilacja, bez pobierania zależności i bez podmiany DLL gry. Wymaga BepInEx 5/HarmonyX. SHA-256 gry: 7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4 (1.013.6, GK2 Fixes).
 
 ## Status testów
 
 Sygnatury nowych API potwierdzone w dostarczonym Assembly-CSharp.dll. Kod nie został skompilowany ani uruchomiony w Unity w środowisku roboczym. Wersja alpha: należy sprawdzić FPS i zachowanie limitów na kopii zapisu. Diagnostyka: Install.log oraz BepInEx/LogOutput.log. Wyłącz mod przez General.Enabled=false lub usuń folder pluginu przy zamkniętej grze.
+
+## Interfejs F6 (0.1.3)
+
+Po lewej wyszukiwarka, filtry i lista produktów (ustawione limity na początku); po prawej szczegóły wybranej pozycji: zapas w skrzyniach, limit, pasek zapełnienia oraz edycja. Szybkie wartości 50, 100, 300, 500, 1000 i STOP (0) wpisują liczbę do pola; zatwierdź przyciskiem Zapisz limit. Usuń limit tej pozycji usuwa tylko jej własny limit; wspólny limit jakości może nadal obowiązywać. Filtr Tylko w zapasie korzysta wyłącznie z istniejących liczników. Lista jest buforowana i przeliczana po zmianie filtrów (przy filtrze zapasu okresowo co sekundę). Panel skaluje się do rozmiaru ekranu. Nie dodano skanowania świata ani żadnych nowych hooków gry. Kod produkcji i cache 0.1.1 pozostał niezmieniony. Zastosowano numer 0.1.3, aby odróżnić wydanie od wcześniejszej nieoficjalnej paczki 0.1.2 opartej na 0.1.0. Nie instaluj tamtej paczki. Nowy panel wymaga kompilacji i testu Unity na Windows.
