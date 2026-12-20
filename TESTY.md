@@ -42,3 +42,7 @@
 3. Zmień liczbę marchewek bez opróżnienia stosu; przy sortowaniu ilościowym kolejność ma się zmienić w kolejnym cyklu odświeżenia cache (około 3 s) lub po Odśwież. Przy równych stanach kolejność A–Z, następnie ID.
 4. Zmień sortowanie na dalszej stronie: lista wraca na pierwszą stronę. Sprawdź 7 wierszy, przewijanie, zmianę rozmiaru okna i zapis preferencji po ponownym uruchomieniu.
 5. Zamknij F6, porównaj FPS; kontrola produkcji nie korzysta z sortowania ani dodatkowych odczytów skrzyń. Weryfikacja statyczna: niezmienione funkcje produkcji i hooki; bez kompilacji Unity.
+
+## 0.1.6 – ustalanie rzeczywistej przyczyny odmowy zbioru
+
+Włącz HarvestBlocks w cfg na kopii zapisu. Doprowadź len do stanu poniżej limitu, ale z niedoborem miejsca w limicie na cały potencjalny plon; następnie przygotuj wolny limit lnu i pełny limit produktu ubocznego, np. nasion. Sprawdź wpisy F6 HarvestBlock, identyfikator pola, etap, przyczynę i liczby. Żaden zbiór ani limit nie ma się zmienić w stosunku do 0.1.5. Powtarzające się identyczne odmowy nie powinny spamować logu. Wyłącz opcję po diagnozie. Testy automatyczne w tests/HarvestLimitTests.cs pokrywają decyzję na podstawie sumowanego forecastu i throttling, nie natywny plon w Unity.

@@ -47,7 +47,7 @@ function Assert-Compatible([string]$assembly) {
     if ($hash -ne $expected) { throw 'Niezgodna wersja DLL. Instalacja przerwana; pliki gry nie zostaly zmienione.' }
 }
 try {
-    Set-Content -LiteralPath $log -Value 'Global Stock Manager 0.1.5 alpha' -Encoding UTF8
+    Set-Content -LiteralPath $log -Value 'Global Stock Manager 0.1.6 alpha' -Encoding UTF8
     Say 'Kompilacja lokalna. Instalator niczego nie pobiera i nie podmienia plikow gry.'
     if (![string]::IsNullOrWhiteSpace($GamePath)) {
         $game = Find-Game $GamePath
@@ -80,7 +80,8 @@ try {
         }
     }
     $source = Join-Path $here 'src\GlobalStockManager.cs'
-    if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Brak kodu zrodlowego.' }
+    $harvestSource = Join-Path $here 'src\HarvestLimitPolicy.cs'
+    if (!(Test-Path -LiteralPath $source -PathType Leaf) -or !(Test-Path -LiteralPath $harvestSource -PathType Leaf)) { throw 'Brak kodu zrodlowego.' }
     $work = Join-Path ([System.IO.Path]::GetTempPath()) ('GK2Stock_'+[Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     $output = Join-Path $work 'GK2.GlobalStockManager.dll'
@@ -102,6 +103,7 @@ try {
     $compilerArgs = @('/nologo','/nostdlib+','/target:library','/langversion:5','/optimize+','/codepage:65001',('/out:"'+$output+'"'))
     foreach ($r in $refs) { $compilerArgs += ('/reference:"'+$r+'"') }
     $compilerArgs += ('"'+$source+'"')
+    $compilerArgs += ('"'+$harvestSource+'"')
     $rsp = Join-Path $work 'compile.rsp'
     [System.IO.File]::WriteAllLines($rsp,[string[]]$compilerArgs,[System.Text.Encoding]::UTF8)
     $ok = $false
