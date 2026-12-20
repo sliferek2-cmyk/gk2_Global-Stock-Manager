@@ -1,0 +1,29 @@
+name: Harvest cap diagnostics
+on:
+  push:
+    paths:
+      - 'src/HarvestLimitPolicy.cs'
+      - 'tests/HarvestLimitTests.cs'
+      - '.github/workflows/harvest-limit-tests.yml'
+  pull_request:
+    paths:
+      - 'src/HarvestLimitPolicy.cs'
+      - 'tests/HarvestLimitTests.cs'
+      - '.github/workflows/harvest-limit-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test full-batch denial and throttled reasons
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $source = Join-Path $PWD 'src\HarvestLimitPolicy.cs'
+          $tests = Join-Path $PWD 'tests\HarvestLimitTests.cs'
+          & $csc /nologo /target:exe /langversion:5 /codepage:65001 /out:HarvestLimitTests.exe $source $tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\HarvestLimitTests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

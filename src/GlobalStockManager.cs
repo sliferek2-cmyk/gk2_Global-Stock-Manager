@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace GK2.GlobalStockManager
 {
-    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.5")]
+    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.6")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static Plugin Me;
@@ -28,7 +28,9 @@ namespace GK2.GlobalStockManager
         private readonly Dictionary<string,string> drafts = new Dictionary<string,string>();
         private readonly HashSet<string> reported = new HashSet<string>();
         private Harmony harmony;
-        private ConfigEntry<bool> enabled;
+        private ConfigEntry<bool> enabled, harvestDiagnostics;
+        private readonly HarvestLogGate harvestLog = new HarvestLogGate();
+        private Func<string,long> readAmount;
         private ConfigEntry<KeyCode> hotkey;
         private ConfigEntry<float> windowScale;
         private ConfigEntry<string> panelSortSetting;
@@ -58,6 +60,8 @@ namespace GK2.GlobalStockManager
         {
             Me = this;
             enabled = Config.Bind("General", "Enabled", true, "Enable all production caps.");
+            readAmount = Amount;
+            harvestDiagnostics = Config.Bind("Diagnostics", "HarvestBlocks", false, "Log actual blocked harvest item/group, stored units, batch and cap; max once per 15s per cause.");
             hotkey = Config.Bind("General", "OpenKey", KeyCode.F6, "Open/close Global Stock Manager.");
             windowScale = Config.Bind("Panel", "WindowScale", 1.15f, "Preferred F6 window scale; fit to screen automatically.");
             panelSortSetting = Config.Bind("Panel", "SortOrder", "NameAsc", "F6 sort: NameAsc, NameDesc, AmountDesc, AmountAsc.");
@@ -86,7 +90,7 @@ namespace GK2.GlobalStockManager
                 foreach (string check in checks) { int i=check.IndexOf('.'); if (R.Member(R.Type(check.Substring(0,i)),check.Substring(i+1))==null) throw new MissingMemberException(check); }
                 foreach (var t in targets) t.Apply(harmony);
                 ready = true;
-                Logger.LogInfo("Global Stock Manager 0.1.5: chest-index cache enabled; 8 hook points. F6 opens the panel.");
+                Logger.LogInfo("Global Stock Manager 0.1.6: chest-index cache enabled; 8 hook points. F6 opens the panel.");
             }
             catch (Exception ex)
             {
@@ -155,7 +159,7 @@ namespace GK2.GlobalStockManager
         }
         private void ResetStock()
         {
-            Stock.Clear(); chestStock.Clear(); dirtyChests.Clear(); trackedItems.Clear();
+            Stock.Clear(); chestStock.Clear(); dirtyChests.Clear(); trackedItems.Clear(); harvestLog.Clear();
             scopeDirty=true; stockValid=false; nextIndex=0f; nextReconcile=0f;
         }
         private void ResetScope()
@@ -303,6 +307,14 @@ namespace GK2.GlobalStockManager
         // Evaluate limits on exact item IDs and shared quality groups. Potential group output is conservative.
         internal bool WouldBlock(Dictionary<string,long> output,bool thresholdOnly)
         {
+            StockBlock ignored;
+            return FindBlock(output,thresholdOnly,out ignored);
+        }
+
+        /// <summary>Reuse the original combined cap calculation and chest cache, returning its exact denial.</summary>
+        private bool FindBlock(Dictionary<string,long> output,bool thresholdOnly,out StockBlock block)
+        {
+            block = new StockBlock();
             if(!Active || output.Count==0) return false;
             var combined=new Dictionary<string,long>(StringComparer.Ordinal);
             foreach(var e in output) {
@@ -320,10 +332,25 @@ namespace GK2.GlobalStockManager
             }
             // Unrelated production never triggers even a cached stock query.
             if(combined.Count==0 || !Scan(false)) return false;
-            foreach(var e in combined) {
-                if(Amount(e.Key)+(thresholdOnly?1:e.Value)>Limits[e.Key]) return true;
+            return HarvestLimitPolicy.Find(combined,thresholdOnly,Limits,readAmount ?? new Func<string,long>(Amount),out block);
+        }
+
+        /// <summary>Report an actual F6 denial without altering the limit, harvesting, or native job decision.</summary>
+        internal bool GardenBlocked(object wgo,string phase,Dictionary<string,long> output,bool thresholdOnly)
+        {
+            StockBlock block;
+            if(!FindBlock(output,thresholdOnly,out block)) return false;
+            if(harvestDiagnostics!=null && harvestDiagnostics.Value) {
+                try {
+                    string crop=R.Id(wgo);
+                    string key=crop+"|"+phase+"|"+block.Key;
+                    if(harvestLog.Allow(key,Time.realtimeSinceStartup))
+                        Logger.LogInfo("F6 HarvestBlock: pole="+crop+" etap="+phase+" blokada="+block.Key+
+                            " stan="+block.Current+" partia="+block.Incoming+" limit="+block.Limit+
+                            " prog="+(thresholdOnly?"tak":"nie"));
+                } catch(Exception ex) { Warn("Harvest diagnostic",ex); }
             }
-            return false;
+            return true;
         }
         internal Dictionary<string,long> CraftPotential(object element,object wgo)
         {
@@ -829,7 +856,7 @@ namespace GK2.GlobalStockManager
                 HandlePanelResize();
                 Block(0,0,1024,680,UiBackground); Block(0,0,1024,3,UiGold);
                 Text(22,12,660,34,"GLOBAL STOCK MANAGER",panelTitle,UiText);
-                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.5  •  "+hotkey.Value,panelSmall,UiMuted);
+                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.6  •  "+hotkey.Value,panelSmall,UiMuted);
                 if(Button(708,23,194,35,enabled.Value?"Limity: WŁĄCZONE":"Limity: WYŁĄCZONE",false,enabled.Value)) {
                     enabled.Value=!enabled.Value; Config.Save();
                 }
@@ -1031,7 +1058,11 @@ namespace GK2.GlobalStockManager
         public static void AfterGatherOrder(object __instance,ref bool __result)
         {
             Plugin p=Plugin.Me; if(p==null||!__result) return;
-            try { if(p.ShouldGuard()&&p.WouldBlock(p.Harvest(R.Get(__instance,"TargetWgoData"),false),true)) __result=false; } catch(Exception ex){p.Warn("Garden order",ex);}
+            try {
+                if(!p.ShouldGuard()) return;
+                object field=R.Get(__instance,"TargetWgoData");
+                if(p.GardenBlocked(field,"zlecenie",p.Harvest(field,false),true)) __result=false;
+            } catch(Exception ex){p.Warn("Garden order",ex);}
         }
         public static bool BeforeHarvestHit(object __instance,object __0)
         {
@@ -1041,7 +1072,7 @@ namespace GK2.GlobalStockManager
                 object zombie=R.Get(__instance,"Zombie"), wgo=R.Get(__instance,"WgoData");
                 if(zombie==null||wgo==null||Convert.ToString(R.Get(zombie,"ZombieType"))!="Gardener") return true;
                 // Check at every native tool strike (not every frame). Other zombie jobs and manual work untouched.
-                return !p.WouldBlock(p.Harvest(wgo,true),false);
+                return !p.GardenBlocked(wgo,"zbior",p.Harvest(wgo,true),false);
             } catch(Exception ex){p.Warn("Garden harvest",ex);return true;}
         }
         public static bool BeforeFishingFinish(object __instance)

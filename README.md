@@ -1,5 +1,8 @@
 # Global Stock Manager F6 — GK2
 
+**0.1.6 alpha — diagnostyka blokad zbioru.** W konfiguracji BepInEx `pl.gk2.globalstockmanager.cfg` ustaw `[Diagnostics] HarvestBlocks = true`. W `LogOutput.log` wpis `F6 HarvestBlock` pokazuje rzeczywisty identyfikator pola, etap (zlecenie/zbiór), blokujący produkt lub grupę jakości, aktualny stan, sprawdzaną porcję i limit. Raport nie skanuje dodatkowo skrzyń, nie zmienia decyzji i jest ograniczony do jednego wpisu co 15 sekund na przyczynę. Domyślnie wyłączony. Jeśli np. stan lnu to 96/100, a maksymalny plon to 5, F6 prawidłowo odmówi 96+5>100. Także nasiona lub inny produkt uboczny mogą mieć własny osiągnięty limit, mimo że len go nie osiągnął. To przykład, nie pomiar plonu konkretnego pola. Jeśli F6 nie odmawia, sprawdź narzędzie, mistrzostwo, gotowe zlecenie, lokalne miejsce w magazynie i stan ogrodnika.
+
+
 **0.1.5 alpha – sortowanie zapasów, rzeczywisty stan skrzyń i regulowany rozmiar F6.** BepInEx 5 / HarmonyX, Graveyard Keeper 2, Windows. Panel w grze: **F6**.
 
 ## Co się zmieniło
