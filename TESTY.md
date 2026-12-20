@@ -46,3 +46,12 @@
 ## 0.1.6 – ustalanie rzeczywistej przyczyny odmowy zbioru
 
 Włącz HarvestBlocks w cfg na kopii zapisu. Doprowadź len do stanu poniżej limitu, ale z niedoborem miejsca w limicie na cały potencjalny plon; następnie przygotuj wolny limit lnu i pełny limit produktu ubocznego, np. nasion. Sprawdź wpisy F6 HarvestBlock, identyfikator pola, etap, przyczynę i liczby. Żaden zbiór ani limit nie ma się zmienić w stosunku do 0.1.5. Powtarzające się identyczne odmowy nie powinny spamować logu. Wyłącz opcję po diagnozie. Testy automatyczne w tests/HarvestLimitTests.cs pokrywają decyzję na podstawie sumowanego forecastu i throttling, nie natywny plon w Unity.
+
+## 0.1.7 – len / odseparowanie rolnictwa
+
+1. Na kopii zapisu ustaw len 0/1000, nasiona 934 bez limitu, pozostałe limity jak w aktualnej konfiguracji. W trybie **Rolnictwo: LIMITY** oczekuj `F6 FlaxTest` z `wynik=dozwolone` kiedy natywne zlecenie jest dostępne i `wynik=gra-natywna` podczas uderzeń. Potwierdź faktyczny zbiór oraz rozładunek; sam log nie dowodzi dostawy.
+2. Sprawdź również nasiona z osiągniętym osobnym limitem. Nie blokują lnu w trybie SafeFlaxHarvest, ale mogą przekroczyć limit.
+3. Przy stanie lnu 999/1000 pozwól zakończyć jedną partię. Wstrzymaj inne źródła lnu, sprawdź skończony zbiór i odmowę kolejnych zleceń po osiągnięciu 1000. Odejmij len; zbiór powinien wznowić się. STOP 0 odrzuca nowe zlecenia. Zlecenia w toku mogą zakończyć się mimo osiągnięcia limitu.
+4. Zmień **Rolnictwo: GRA**. F6 nie kontroluje siewu, zbioru i receptur ogrodników; limity rzemieślników i rybaków nadal działają. Przywróć ustawienie po teście; nie usuwaj limitów.
+5. Ustaw `SafeFlaxHarvest = false` przy zamkniętej grze, sprawdź powrót ścisłej kontroli zbioru. Z innych pól testuj marchew z osiągniętym limitem: zachowanie 0.1.6 powinno być niezmienione.
+6. Uruchom testy automatyczne z `.github/workflows/harvest-limit-tests.yml`. Model nie uruchamia Unity ani nawigacji; E2E rzeczywistego zapisu wymaga gry.

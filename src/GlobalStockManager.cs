@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace GK2.GlobalStockManager
 {
-    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.6")]
+    [BepInPlugin("pl.gk2.globalstockmanager", "Global Stock Manager", "0.1.7")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static Plugin Me;
@@ -28,7 +28,7 @@ namespace GK2.GlobalStockManager
         private readonly Dictionary<string,string> drafts = new Dictionary<string,string>();
         private readonly HashSet<string> reported = new HashSet<string>();
         private Harmony harmony;
-        private ConfigEntry<bool> enabled, harvestDiagnostics;
+        private ConfigEntry<bool> enabled, harvestDiagnostics, gardenLimits, safeFlax;
         private readonly HarvestLogGate harvestLog = new HarvestLogGate();
         private Func<string,long> readAmount;
         private ConfigEntry<KeyCode> hotkey;
@@ -61,6 +61,8 @@ namespace GK2.GlobalStockManager
             Me = this;
             enabled = Config.Bind("General", "Enabled", true, "Enable all production caps.");
             readAmount = Amount;
+            gardenLimits = Config.Bind("Agriculture", "GardenLimits", true, "Enable F6 gardening controls independently of other production caps.");
+            safeFlax = Config.Bind("Agriculture", "SafeFlaxHarvest", true, "Authorize flax orders by the flax cap only; let native harvesting finish. May exceed seed cap or flax cap by pending harvests. False restores strict legacy checks.");
             harvestDiagnostics = Config.Bind("Diagnostics", "HarvestBlocks", false, "Log actual blocked harvest item/group, stored units, batch and cap; max once per 15s per cause.");
             hotkey = Config.Bind("General", "OpenKey", KeyCode.F6, "Open/close Global Stock Manager.");
             windowScale = Config.Bind("Panel", "WindowScale", 1.15f, "Preferred F6 window scale; fit to screen automatically.");
@@ -90,7 +92,7 @@ namespace GK2.GlobalStockManager
                 foreach (string check in checks) { int i=check.IndexOf('.'); if (R.Member(R.Type(check.Substring(0,i)),check.Substring(i+1))==null) throw new MissingMemberException(check); }
                 foreach (var t in targets) t.Apply(harmony);
                 ready = true;
-                Logger.LogInfo("Global Stock Manager 0.1.6: chest-index cache enabled; 8 hook points. F6 opens the panel.");
+                Logger.LogInfo("Global Stock Manager 0.1.7: chest-index cache enabled; 8 hook points. F6 opens the panel. GardenLimits="+gardenLimits.Value+"; SafeFlaxHarvest="+safeFlax.Value);
             }
             catch (Exception ex)
             {
@@ -340,7 +342,7 @@ namespace GK2.GlobalStockManager
         {
             StockBlock block;
             if(!FindBlock(output,thresholdOnly,out block)) return false;
-            if(harvestDiagnostics!=null && harvestDiagnostics.Value) {
+            if((harvestDiagnostics!=null && harvestDiagnostics.Value) || GardenPolicy.IsFlaxPlot(R.Id(wgo))) {
                 try {
                     string crop=R.Id(wgo);
                     string key=crop+"|"+phase+"|"+block.Key;
@@ -429,18 +431,59 @@ namespace GK2.GlobalStockManager
             string seed=R.Id(R.Get(order,"Item"));
             int pos=seed.LastIndexOf("_seed",StringComparison.Ordinal);
             if(pos>=0) {
-                string crop=seed.Substring(0,pos);
+                string crop=GardenPolicy.StockCrop(seed.Substring(0,pos));
                 string key=GroupKey(crop);
                 AddLimited(result,key??crop,1);
                 // Some seed names have a quality suffix. The shared crop group is authoritative.
             }
             return result;
         }
+        /// <summary>Determine whether F6 may guard this craft, leaving gardeners to native operation when requested.</summary>
         internal bool ZombieWorker(object component,object element)
         {
             object craftable=R.Get(component,"CraftableObject");
             object worker=R.Get(R.Get(element,"ParamsData"),"WorkerForParams")??R.Get(craftable,"CraftableAttachedWorker");
-            return R.Is(worker,"ZombieWgoData");
+            if(!R.Is(worker,"ZombieWgoData")) return false;
+            return GardenPolicy.GuardCraft(gardenLimits.Value,safeFlax.Value,
+                Convert.ToString(R.Get(worker,"ZombieType"))=="Gardener",R.Id(craftable));
+        }
+
+        /// <summary>Independent master switch for the native gardening hooks.</summary>
+        internal bool GardenLimitsEnabled { get { return gardenLimits.Value; } }
+
+        /// <summary>Test only the main flax cap when starting an order; leave the legacy policy for other crops.</summary>
+        internal bool GatherBlocked(object field)
+        {
+            string plot=R.Id(field);
+            if(!GardenPolicy.NativeFlax(safeFlax.Value,plot)) return GardenBlocked(field,"zlecenie",Harvest(field,false),true);
+            bool blocked=GardenBlocked(field,"zlecenie-len",GardenPolicy.FlaxOutput(),true);
+            LogFlax(plot,"zlecenie",blocked?"blokada":"dozwolone");
+            return blocked;
+        }
+
+        /// <summary>Do not interrupt an accepted natural flax harvest, which avoids a permanently active stalled HP worker.</summary>
+        internal bool HarvestHitAllowed(object field)
+        {
+            string plot=R.Id(field);
+            if(GardenPolicy.NativeFlax(safeFlax.Value,plot)) { LogFlax(plot,"zbior","gra-natywna"); return true; }
+            return !GardenBlocked(field,"zbior",Harvest(field,true),false);
+        }
+
+        /// <summary>Report an observed flax decision at most once every 15 seconds per type and stage, without additional stock queries.</summary>
+        private void LogFlax(string plot,string phase,string decision)
+        {
+            try {
+                if(harvestLog.Allow("flax:"+plot+"|"+phase+"|"+decision,Time.realtimeSinceStartup))
+                    Logger.LogInfo("F6 FlaxTest: pole="+plot+" etap="+phase+" wynik="+decision);
+            } catch(Exception ex) { Warn("Flax diagnostic",ex); }
+        }
+
+        /// <summary>Toggle agriculture only; keep saved caps and other production controls untouched.</summary>
+        private void ToggleGardenLimits()
+        {
+            gardenLimits.Value=!gardenLimits.Value;
+            Config.Save();
+            Logger.LogInfo("F6 FlaxTest: GardenLimits="+gardenLimits.Value+"; SafeFlaxHarvest="+safeFlax.Value);
         }
         internal bool ShouldGuard() { return Active && World()!=null && EnsureCatalog(); }
 
@@ -855,8 +898,9 @@ namespace GK2.GlobalStockManager
                 GUI.color=Color.white; GUI.contentColor=Color.white;
                 HandlePanelResize();
                 Block(0,0,1024,680,UiBackground); Block(0,0,1024,3,UiGold);
-                Text(22,12,660,34,"GLOBAL STOCK MANAGER",panelTitle,UiText);
-                Text(23,47,660,17,"Limity produkcji zombie  •  v0.1.6  •  "+hotkey.Value,panelSmall,UiMuted);
+                Text(22,12,460,34,"GLOBAL STOCK MANAGER",panelTitle,UiText);
+                Text(23,47,460,17,"Limity produkcji zombie  •  v0.1.7  •  "+hotkey.Value,panelSmall,UiMuted);
+                if(Button(495,23,198,35,gardenLimits.Value?"Rolnictwo: LIMITY":"Rolnictwo: GRA",false,gardenLimits.Value)) ToggleGardenLimits();
                 if(Button(708,23,194,35,enabled.Value?"Limity: WŁĄCZONE":"Limity: WYŁĄCZONE",false,enabled.Value)) {
                     enabled.Value=!enabled.Value; Config.Save();
                 }
@@ -1053,26 +1097,25 @@ namespace GK2.GlobalStockManager
         public static void AfterPlantOrder(object __instance,ref bool __result)
         {
             Plugin p=Plugin.Me; if(p==null||!__result) return;
-            try { if(p.ShouldGuard()&&p.WouldBlock(p.Plant(__instance),true)) __result=false; } catch(Exception ex) {p.Warn("Garden planting",ex);}
+            try { if(p.GardenLimitsEnabled&&p.ShouldGuard()&&p.WouldBlock(p.Plant(__instance),true)) __result=false; } catch(Exception ex) {p.Warn("Garden planting",ex);}
         }
         public static void AfterGatherOrder(object __instance,ref bool __result)
         {
             Plugin p=Plugin.Me; if(p==null||!__result) return;
             try {
-                if(!p.ShouldGuard()) return;
+                if(!p.GardenLimitsEnabled||!p.ShouldGuard()) return;
                 object field=R.Get(__instance,"TargetWgoData");
-                if(p.GardenBlocked(field,"zlecenie",p.Harvest(field,false),true)) __result=false;
+                if(p.GatherBlocked(field)) __result=false;
             } catch(Exception ex){p.Warn("Garden order",ex);}
         }
         public static bool BeforeHarvestHit(object __instance,object __0)
         {
             Plugin p=Plugin.Me; if(p==null) return true;
             try {
-                if(!p.ShouldGuard()) return true;
+                if(!p.GardenLimitsEnabled||!p.ShouldGuard()) return true;
                 object zombie=R.Get(__instance,"Zombie"), wgo=R.Get(__instance,"WgoData");
                 if(zombie==null||wgo==null||Convert.ToString(R.Get(zombie,"ZombieType"))!="Gardener") return true;
-                // Check at every native tool strike (not every frame). Other zombie jobs and manual work untouched.
-                return !p.GardenBlocked(wgo,"zbior",p.Harvest(wgo,true),false);
+                return p.HarvestHitAllowed(wgo);
             } catch(Exception ex){p.Warn("Garden harvest",ex);return true;}
         }
         public static bool BeforeFishingFinish(object __instance)
